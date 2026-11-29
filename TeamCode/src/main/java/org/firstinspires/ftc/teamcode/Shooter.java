@@ -11,7 +11,7 @@ import java.util.TreeMap;
 public class Shooter {
 
     public final int shooterCloseRPM = 970; // 950
-    public final int shooterFarRPM = 1375;
+    public final int shooterFarRPM = 1600;
     public final int shooterClosePassiveRPM = 1225;
     public final int shooterFarPassiveRPM = 6000;
     public final int autonShooterFarRPM = 1370;

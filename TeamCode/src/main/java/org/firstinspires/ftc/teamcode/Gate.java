@@ -9,8 +9,8 @@ import com.qualcomm.robotcore.hardware.Servo;
  */
 public class Gate {
 
-    public final static double DEFAULT_POSITION = 0.25; //.25
-    public final static double OPEN_POSITION = 0.02; //.02
+    public final static double DEFAULT_POSITION = 0.75; //.25
+    public final static double OPEN_POSITION = 0.5; //.02
 
     public static double TEST_OPEN_POSTITION = 0.25;
     public static double TEST_DEFAULT_POSITION = 0.02;
