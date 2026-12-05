@@ -179,6 +179,8 @@ public class RobotTeleop extends OpMode {
         robot.shooter.shooterLightUpdate();
         robot.cargoTracker.addTelemetry(telemetry);
         telemetry.addData("Alliance", Robot.currentAlliance);
+        telemetry.addData("Shooter Target RPM", robot.shooter.getCurrentRPM());
+        telemetry.addData("Shooter Current RPM", "%.1f", robot.shooter.shooterMotor.getVelocity());
         telemetry.addData("Flower Arm", "%.2f", flowerServo.getPosition());
         telemetry.addData("Gate", "%s (%.2f)", robot.gate.isOpen() ? "OPEN" : "CLOSED", robot.gate.getPosition());
         telemetry.addData("Rapid Fire Active", isRapidFireOn);
