@@ -10,17 +10,26 @@ import java.util.TreeMap;
 
 public class Shooter {
 
-    public final int shooterCloseRPM = 970; // 950
-    public final int shooterFarRPM = 1425;
-    public final int shooterClosePassiveRPM = 1225;
-    public final int shooterFarPassiveRPM = 6000;
+    // Tuned flywheel velocity PIDF (applied to the motor controller's RUN_USING_ENCODER loop)
+    public static final double VELOCITY_P = 34.5;
+    public static final double VELOCITY_I = 0;
+    public static final double VELOCITY_D = 0;
+    public static final double VELOCITY_F = 12.6;
+
+    // Every teleop shooting velocity uses this value
+    public static final int TELEOP_RPM = 1525;
+
+    public final int shooterCloseRPM = TELEOP_RPM;
+    public final int shooterFarRPM = TELEOP_RPM;
+    public final int shooterClosePassiveRPM = TELEOP_RPM;
+    public final int shooterFarPassiveRPM = TELEOP_RPM;
     public final int autonShooterFarRPM = 1370;
     public final int autonMidRPM = 1050;
     public final int autonMidRedRPM = 1250;
     public final int autonMidBlueRPM = 1400;
-    public final int shooterMidRedRPM = 1215;
-    public final int shooterMidBlueRPM = 1400;
-    public final int shooterMidRPM = 975;
+    public final int shooterMidRedRPM = TELEOP_RPM;
+    public final int shooterMidBlueRPM = TELEOP_RPM;
+    public final int shooterMidRPM = TELEOP_RPM;
     public final int shooterHumanRPM = -1200;
     public final int shooterOffRPM = 0;
     public final int autoClose = 800;
@@ -55,6 +64,7 @@ public class Shooter {
             shooterMotor = hardwareMap.get(DcMotorEx.class, "shooterMotor");
             shooterMotor.setMode(DcMotorEx.RunMode.RUN_USING_ENCODER);
             shooterMotor.setDirection(DcMotorSimple.Direction.FORWARD);
+            shooterMotor.setVelocityPIDFCoefficients(VELOCITY_P, VELOCITY_I, VELOCITY_D, VELOCITY_F);
             shooterMotor.setZeroPowerBehavior(DcMotorEx.ZeroPowerBehavior.BRAKE);
         }
     }

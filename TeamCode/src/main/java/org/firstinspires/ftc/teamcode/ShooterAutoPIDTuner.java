@@ -36,7 +36,7 @@ import com.qualcomm.robotcore.util.ElapsedTime;
 public class ShooterAutoPIDTuner extends OpMode {
 
     private static final String TAG = "ShooterAutoPID";
-    private static final DcMotorSimple.Direction SHOOTER_DIRECTION = DcMotorSimple.Direction.REVERSE;
+    private static final DcMotorSimple.Direction SHOOTER_DIRECTION = DcMotorSimple.Direction.FORWARD;
 
     // Search limits and step sizes, index: 0 = P, 1 = I, 2 = D
     private static final String[] NAMES = {"P", "I", "D"};

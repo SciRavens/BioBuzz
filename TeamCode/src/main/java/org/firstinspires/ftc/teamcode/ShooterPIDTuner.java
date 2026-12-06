@@ -4,7 +4,6 @@ import com.qualcomm.robotcore.eventloop.opmode.OpMode;
 import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
 import com.qualcomm.robotcore.hardware.DcMotorEx;
 import com.qualcomm.robotcore.hardware.DcMotorSimple;
-import com.qualcomm.robotcore.hardware.PIDFCoefficients;
 import com.qualcomm.robotcore.util.ElapsedTime;
 
 /**
@@ -20,6 +19,7 @@ import com.qualcomm.robotcore.util.ElapsedTime;
  *   A                : spin up to target
  *   B                : stop flywheel and feed
  *   RT (hold)        : feed balls into the flywheel (rapid-fire test)
+ *   LT (hold)        : spin the intake to load balls (works whether or not the flywheel is spinning)
  *   Back             : reset coefficients to the values read at init
  *
  * Good rapid-fire tuning: small "dip", short "recovery", little "overshoot".
@@ -30,7 +30,7 @@ import com.qualcomm.robotcore.util.ElapsedTime;
 public class ShooterPIDTuner extends OpMode {
 
     // Match Shooter.java so the tuned values apply to the real subsystem.
-    private static final DcMotorSimple.Direction SHOOTER_DIRECTION = DcMotorSimple.Direction.REVERSE;
+    private static final DcMotorSimple.Direction SHOOTER_DIRECTION = DcMotorSimple.Direction.FORWARD;
     private static final String[] NAMES = {"P", "I", "D", "F"};
     private static final double TOLERANCE_FRAC = 0.02; // "at speed" band = +/-2% of target
 
@@ -42,7 +42,7 @@ public class ShooterPIDTuner extends OpMode {
     private int selected = 0;
     private double step = 1.0;
 
-    private int targetVelocity = 1200;
+    private int targetVelocity = Shooter.TELEOP_RPM;
     private boolean spinning = false;
 
     // Edge detection
@@ -50,6 +50,7 @@ public class ShooterPIDTuner extends OpMode {
 
     // Dip / recovery tracking while feeding
     private boolean feeding = false;
+    private boolean intaking = false;
     private boolean dipped = false;
     private double dipMin = 0;
     private final ElapsedTime dipTimer = new ElapsedTime();
@@ -69,16 +70,17 @@ public class ShooterPIDTuner extends OpMode {
         shooterMotor.setZeroPowerBehavior(DcMotorEx.ZeroPowerBehavior.BRAKE);
         intake = new Intake(hardwareMap);
 
-        PIDFCoefficients current = shooterMotor.getPIDFCoefficients(DcMotorEx.RunMode.RUN_USING_ENCODER);
-        coeff[0] = current.p;
-        coeff[1] = current.i;
-        coeff[2] = current.d;
-        coeff[3] = current.f;
+        // Start from the tuned values in Shooter.java
+        coeff[0] = Shooter.VELOCITY_P;
+        coeff[1] = Shooter.VELOCITY_I;
+        coeff[2] = Shooter.VELOCITY_D;
+        coeff[3] = Shooter.VELOCITY_F;
         System.arraycopy(coeff, 0, initial, 0, 4);
+        applyCoefficients();
 
         telemetry.addLine("Shooter PID Tuner (Manual) ready");
         telemetry.addLine("Dpad L/R: select | Dpad U/D: change | LB/RB: step size");
-        telemetry.addLine("X/Y: target -/+25 | A: spin | B: stop | RT: feed | Back: reset");
+        telemetry.addLine("X/Y: target -/+25 | A: spin | B: stop | RT: feed | LT: intake | Back: reset");
         telemetry.update();
     }
 
@@ -99,6 +101,8 @@ public class ShooterPIDTuner extends OpMode {
         // Only feed while the flywheel is commanded to spin.
         if (feeding && spinning) {
             intake.feedBalls();
+        } else if (intaking) {
+            intake.startIntakeOnly();
         } else {
             intake.stopFeeding();
         }
@@ -147,6 +151,7 @@ public class ShooterPIDTuner extends OpMode {
         }
 
         feeding = gamepad1.right_trigger > 0.5;
+        intaking = gamepad1.left_trigger > 0.5;
 
         lastUp = up; lastDown = down; lastLeft = left; lastRight = right;
         lastLb = lb; lastRb = rb; lastX = x; lastY = y; lastBack = back;
@@ -192,7 +197,7 @@ public class ShooterPIDTuner extends OpMode {
         }
         telemetry.addData("Step size", step);
         telemetry.addLine("=== SHOOTER ===");
-        telemetry.addData("State", spinning ? (feeding ? "SPINNING + FEEDING" : "SPINNING") : "STOPPED");
+        telemetry.addData("State", spinning ? (feeding ? "SPINNING + FEEDING" : "SPINNING") : (intaking ? "INTAKING" : "STOPPED"));
         telemetry.addData("Target (ticks/s)", targetVelocity);
         telemetry.addData("Velocity (ticks/s)", "%.1f", vel);
         telemetry.addData("Error", "%.1f", spinning ? targetVelocity - vel : 0.0);
