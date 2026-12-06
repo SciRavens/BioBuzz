@@ -5,6 +5,7 @@ import com.pedropathing.math.Pose;
 import com.pedropathing.utils.Timer;
 import com.qualcomm.robotcore.eventloop.opmode.OpMode;
 import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
+import com.qualcomm.robotcore.hardware.Servo;
 import org.firstinspires.ftc.teamcode.pedro.Constants;
 
 /**
@@ -23,9 +24,10 @@ public class RobotTeleop extends OpMode {
     private Robot robot;
 
     private static final double DEAD_ZONE = 0.1;
+    private static final double FLOWER_UP_POSITION = 0;
+    private static final double FLOWER_DOWN_POSITION = 0.35;
     private boolean isRapidFireOn = false;
-    private boolean feedLatched = false;
-    private static final double FEED_DROPOUT_RPM = 150; // tune: allowed dip below target while feeding
+    private Servo flowerServo;
 
     @Override
     public void init() {
@@ -44,6 +46,8 @@ public class RobotTeleop extends OpMode {
         }
 
         robot = new Robot(hardwareMap, telemetry);
+        flowerServo = hardwareMap.get(Servo.class, "flowerServo");
+        flowerServo.setPosition(FLOWER_UP_POSITION);
 
         telemetry.addLine("RobotTeleop Initialized - Pedro Pathing 3");
         telemetry.addData("Alliance", Robot.currentAlliance);
@@ -88,9 +92,16 @@ public class RobotTeleop extends OpMode {
             gamepad2.rumble(300);
         }
 
-        // Manual cargo queue reset override (D-Pad Down on Gamepad 2)
-        if (gamepad2.dpad_down) {
+        // Manual cargo queue reset override (Back on Gamepad 2)
+        if (gamepad2.back) {
             robot.cargoTracker.clear();
+        }
+
+        // ------------------ FLOWER ARM ------------------
+        if (gamepad2.dpad_up) {
+            flowerServo.setPosition(FLOWER_UP_POSITION);
+        } else if (gamepad2.dpad_down) {
+            flowerServo.setPosition(FLOWER_DOWN_POSITION);
         }
 
         // ------------------ SHOOTER CONTROLS ------------------
@@ -98,9 +109,7 @@ public class RobotTeleop extends OpMode {
             robot.shooter.startFarShoot();
         } else if (gamepad2.b && !isRapidFireOn) {
             robot.shooter.startCloseShoot();
-        } else if (gamepad1.a) {
-            robot.shooter.startHumanIntake();
-        } else if (gamepad2.y) {
+        } else if (gamepad2.left_bumper) {
             robot.shooter.stopShoot();
         }
 
@@ -122,8 +131,8 @@ public class RobotTeleop extends OpMode {
         }
 
         // ------------------ RAPID FIRE ------------------
-        // Mid-Range Rapid Fire (gamepad2.dpad_up)
-        if (gamepad2.dpad_up && !isRapidFireOn) {
+        // Mid-Range Rapid Fire (gamepad2.y)
+        if (gamepad2.y && !isRapidFireOn) {
             isRapidFireOn = true;
             robot.shooter.startMidShoot();
             rapidTimer.reset();
@@ -131,29 +140,14 @@ public class RobotTeleop extends OpMode {
         }
 
         // ------------------ INTAKE & FEEDER CONTROLS ------------------
-        // Latch feeding: start when flywheel reaches speed, keep going through the
-        // velocity dip each ball causes. Only unlatch if it drops well below target.
-        boolean wantsToFeed = isRapidFireOn || gamepad2.right_bumper;
-        if (!wantsToFeed) {
-            feedLatched = false;
-        } else if (robot.shooter.reachedSpeed()) {
-            feedLatched = true;
-        } else if (!robot.shooter.isNearTarget(FEED_DROPOUT_RPM)) {
-            feedLatched = false;
-        }
-
         if (isRapidFireOn) {
-            if (feedLatched) {
-                robot.intake.shootArtifacts();
-                if (shootIntervalTimer.milliseconds() > 450 && !robot.cargoTracker.isEmpty()) {
-                    robot.cargoTracker.popShooterCargo();
-                    shootIntervalTimer.reset();
-                }
-                gamepad1.rumble(500);
-                gamepad2.rumble(500);
-            } else {
-                robot.intake.stopIntake();
+            robot.intake.shootArtifacts();
+            if (shootIntervalTimer.milliseconds() > 450 && !robot.cargoTracker.isEmpty()) {
+                robot.cargoTracker.popShooterCargo();
+                shootIntervalTimer.reset();
             }
+            gamepad1.rumble(500);
+            gamepad2.rumble(500);
 
             if (rapidTimer.milliseconds() >= 5750) {
                 robot.shooter.stopFlyWheel();
@@ -162,19 +156,15 @@ public class RobotTeleop extends OpMode {
                 isRapidFireOn = false;
             }
         } else if (gamepad2.right_bumper) {
-            // Manual Shooting Feed (Right Bumper)
-            if (feedLatched) {
-                robot.intake.shootArtifacts();
-                if (shootIntervalTimer.milliseconds() > 450 && !robot.cargoTracker.isEmpty()) {
-                    robot.cargoTracker.popShooterCargo();
-                    shootIntervalTimer.reset();
-                }
-                gamepad1.rumble(500);
-                gamepad2.rumble(500);
-            } else {
-                robot.intake.stopIntake();
+            // Manual Shooting Feed (Right Bumper): feed continuously while held.
+            robot.intake.shootArtifacts();
+            if (shootIntervalTimer.milliseconds() > 450 && !robot.cargoTracker.isEmpty()) {
+                robot.cargoTracker.popShooterCargo();
+                shootIntervalTimer.reset();
             }
-        } else if (gamepad2.right_trigger > 0.1 || gamepad2.left_bumper) {
+            gamepad1.rumble(500);
+            gamepad2.rumble(500);
+        } else if (gamepad2.right_trigger > 0.1) {
             // Forward intake (Right Trigger or Left Bumper)
             robot.intake.startIntakeOnly();
         } else if (gamepad2.left_trigger > 0.1) {
@@ -189,6 +179,9 @@ public class RobotTeleop extends OpMode {
         robot.shooter.shooterLightUpdate();
         robot.cargoTracker.addTelemetry(telemetry);
         telemetry.addData("Alliance", Robot.currentAlliance);
+        telemetry.addData("Shooter Target RPM", robot.shooter.getCurrentRPM());
+        telemetry.addData("Shooter Current RPM", "%.1f", robot.shooter.shooterMotor.getVelocity());
+        telemetry.addData("Flower Arm", "%.2f", flowerServo.getPosition());
         telemetry.addData("Gate", "%s (%.2f)", robot.gate.isOpen() ? "OPEN" : "CLOSED", robot.gate.getPosition());
         telemetry.addData("Rapid Fire Active", isRapidFireOn);
         telemetry.addData("Turret Power", "%.2f", robot.turret.getPower());
