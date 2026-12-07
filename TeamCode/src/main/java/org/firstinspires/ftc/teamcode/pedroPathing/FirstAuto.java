@@ -9,6 +9,7 @@ import com.pedropathing.paths.Path;
 import com.pedropathing.utils.Timer;
 import com.qualcomm.robotcore.eventloop.opmode.Autonomous;
 import com.qualcomm.robotcore.eventloop.opmode.OpMode;
+import com.qualcomm.robotcore.hardware.Servo;
 
 import org.firstinspires.ftc.teamcode.Robot;
 import org.firstinspires.ftc.teamcode.pedro.Constants;
@@ -17,17 +18,21 @@ import org.firstinspires.ftc.teamcode.pedro.Constants;
 public class FirstAuto extends OpMode {
     private static final PoseFactory Path = PoseFactory.degrees();
 
-    // TODO: placeholder shooter speed (ticks/sec, same units as Shooter RPM constants) - tune this
-    private static final int SHOOT_RPM = 1000;
+    // Shooter speed (ticks/sec, same units as Shooter RPM constants); matches TurretTrackerTeleop B
+    private static final int SHOOT_RPM = 1475;
     private static final double SPINUP_TIMEOUT_MS = 3000;
     private static final double FEED_TIME_MS = 2000;
     private static final double INTAKE_WAIT_MS = 2000;
     private static final double PATH_TIMEOUT_MS = 6000;
 
+    // Same positions as RobotTeleop
+    private static final double FLOWER_UP_POSITION = 0.1;
+    private static final double FLOWER_DOWN_POSITION = 0.58;
+
     // Coordinate points
     private final Pose startPose       = Path.of(56, 8, 90);
-    private final Pose path1EndPose    = Path.of(18.3514, 45.2931, 180);
-    private final Pose path2StartPose  = Path.of(18.3514, 45.2931, 180);
+    private final Pose path1EndPose    = Path.of(18.3514, 52.2931, 180);
+    private final Pose path2StartPose  = Path.of(18.3514, 52.2931, 180);
     private final Pose path2EndPose    = Path.of(36.5424, 121.0433, 270);
     private final Pose path3StartPose  = Path.of(36.5424, 121.0433, 0);
     private final Pose path3EndPose    = Path.of(46.3819, 120.6152, 90);
@@ -51,6 +56,7 @@ public class FirstAuto extends OpMode {
 
     private Robot robot;
     private Follower follower;
+    private Servo flowerServo;
     private Timer stateTimer;
     private State state;
 
@@ -66,6 +72,8 @@ public class FirstAuto extends OpMode {
         robot = new Robot(hardwareMap, telemetry);
         follower = Constants.create(hardwareMap);
         follower.setPose(startPose);
+        flowerServo = hardwareMap.get(Servo.class, "flowerServo");
+        flowerServo.setPosition(FLOWER_UP_POSITION);
 
         telemetry.addLine("First Auto Initialized (Pedro Pathing 3)");
         telemetry.update();
@@ -105,6 +113,7 @@ public class FirstAuto extends OpMode {
             case SHOOT_PRELOAD:
                 if (elapsed > FEED_TIME_MS) {
                     robot.intake.stopFeeding();
+                    flowerServo.setPosition(FLOWER_DOWN_POSITION);
                     follower.follow(path1());
                     setState(State.DRIVE_PATH_1);
                 }
@@ -141,6 +150,7 @@ public class FirstAuto extends OpMode {
             case SHOOT_2:
                 if (elapsed > FEED_TIME_MS) {
                     robot.intake.stopFeeding();
+                    flowerServo.setPosition(FLOWER_DOWN_POSITION);
                     follower.follow(path3());
                     setState(State.DRIVE_PATH_3);
                 }
