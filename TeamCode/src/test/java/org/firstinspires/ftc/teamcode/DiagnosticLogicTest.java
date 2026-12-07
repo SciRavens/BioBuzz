@@ -149,9 +149,9 @@ public class DiagnosticLogicTest {
     @Test
     public void testShooterPresetRPMValues() {
         Shooter shooter = new Shooter(null);
-        assertEquals(970, shooter.shooterCloseRPM);
+        assertEquals(Shooter.TELEOP_RPM, shooter.shooterCloseRPM);
         assertEquals(1050, shooter.autonMidRPM);
-        assertEquals(1375, shooter.shooterFarRPM);
+        assertEquals(Shooter.TELEOP_RPM, shooter.shooterFarRPM);
     }
 
     @Test
