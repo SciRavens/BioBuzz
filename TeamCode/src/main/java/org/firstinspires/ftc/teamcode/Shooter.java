@@ -14,7 +14,7 @@ public class Shooter {
     public static final DcMotorEx.ZeroPowerBehavior SHOOTER_ZERO_POWER = DcMotorEx.ZeroPowerBehavior.BRAKE;
 
     // Tuned flywheel velocity PIDF (applied to the motor controller's RUN_USING_ENCODER loop)
-    public static final double VELOCITY_P = 34.5;
+    public static final double VELOCITY_P = 40.5;
     public static final double VELOCITY_I = 0;
     public static final double VELOCITY_D = 0;
     public static final double VELOCITY_F = 12.6;

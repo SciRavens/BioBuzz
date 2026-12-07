@@ -24,8 +24,8 @@ public class RobotTeleop extends OpMode {
     private Robot robot;
 
     private static final double DEAD_ZONE = 0.1;
-    private static final double FLOWER_UP_POSITION = 0;
-    private static final double FLOWER_DOWN_POSITION = 0.35;
+    private static final double FLOWER_UP_POSITION = 0.1;
+    private static final double FLOWER_DOWN_POSITION = 0.58;
     private boolean isRapidFireOn = false;
     private Servo flowerServo;
 
