@@ -173,9 +173,11 @@ public class TurretTracker {
             this.rawEncoderDeg = deg;
             this.lastEncoderDeg = deg;
             this.unwrappedEncoderDeg = deg;
-            this.zeroEncoderDeg = deg;
-            this.turretAngleDeg = 0.0;
-            this.targetTurretAngleDeg = 0.0;
+            // Reference 0° to the calibrated center encoder angle (Turret.getCenterEncoderDegrees())
+            this.zeroEncoderDeg = deg - unwrapEncoderDeltaDeg(deg, Turret.getCenterEncoderDegrees());
+            this.turretAngleDeg = computeTurretAngleDeg(
+                    unwrappedEncoderDeg, zeroEncoderDeg, encoderDirection, encoderPerTurret);
+            this.targetTurretAngleDeg = this.turretAngleDeg;
         }
     }
 

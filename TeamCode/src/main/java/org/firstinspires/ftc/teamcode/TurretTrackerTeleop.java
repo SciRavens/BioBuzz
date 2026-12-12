@@ -105,6 +105,10 @@ public class TurretTrackerTeleop extends OpMode {
         tracker.setAutoFieldHalfSwitchEnabled(true);
         tracker.start();
 
+        if (tracker.isEncoderConnected()) {
+            tracker.requestReturnToZero();
+        }
+
         try {
             flowerServo = hardwareMap.get(Servo.class, "flowerServo");
             flowerServo.setPosition(FLOWER_UP_POSITION);
@@ -113,6 +117,7 @@ public class TurretTrackerTeleop extends OpMode {
         }
 
         telemetry.addLine("TurretTrackerTeleop Initialized (AprilTag + MelonBotics Encoder + Auto Field-Half)");
+        telemetry.addLine("Turret will center itself during init (GP1 Back re-zeroes at current position)");
         telemetry.addData("Start Side / Pipe", "%s (Pipe %d) | AutoHalf=ON",
                 tracker.getActiveFieldHalf(), tracker.getPipelineIndex());
         telemetry.addData("Melon Encoder", tracker.isEncoderConnected() ? "CONNECTED" : "NOT FOUND");
@@ -121,9 +126,22 @@ public class TurretTrackerTeleop extends OpMode {
     }
 
     @Override
+    public void init_loop() {
+        // Drive the turret to center (250° absolute encoder ref), wherever it started at init
+        if (tracker.isEncoderConnected()) {
+            tracker.update(false, false, 0.0);
+            telemetry.addData("Turret Angle", "%.1f° (%s)",
+                    tracker.getTurretAngleDeg(),
+                    tracker.isReturningToZero() ? "centering" : "centered");
+            telemetry.update();
+        }
+    }
+
+    @Override
     public void start() {
         shootIntervalTimer.reset();
         robot.cargoTracker.resetPowerMonitor();
+        tracker.cancelReturnToZero();
         tracker.resetControllerState();
         tracker.setAutoFieldHalfSwitchEnabled(true);
     }
