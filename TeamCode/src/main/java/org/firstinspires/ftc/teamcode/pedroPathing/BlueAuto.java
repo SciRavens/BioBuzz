@@ -149,13 +149,12 @@ public class BlueAuto extends OpMode {
 
     private void updateStateMachine(Pose pose) {
         double elapsed = stateTimer.milliseconds();
-        double robotX = pose.x();
 
         switch (state) {
             case SPINUP_PRELOAD:
                 robot.gate.close();
                 robot.shooter.setRPM(SHOOT_RPM);
-                tracker.update(true, false, 0.0, robotX);
+                tracker.update(true, false, 0.0, pose);
 
                 if (isReadyToShoot(elapsed)) {
                     robot.gate.open();
@@ -168,7 +167,7 @@ public class BlueAuto extends OpMode {
                 robot.shooter.setRPM(SHOOT_RPM);
                 robot.gate.open();
                 robot.intake.feedBalls();
-                tracker.update(true, false, 0.0, robotX);
+                tracker.update(true, false, 0.0, pose);
 
                 if (elapsed >= FEED_TIME_MS) {
                     robot.intake.stopFeeding();
@@ -181,7 +180,7 @@ public class BlueAuto extends OpMode {
                 break;
 
             case ALIGN_FOR_POLLEN:
-                tracker.update(false, false, 0.0, robotX);
+                tracker.update(false, false, 0.0, pose);
                 if (!follower.isBusy() || elapsed >= PATH_TIMEOUT_MS) {
                     robot.intake.startIntake();
                     follower.follow(intakePath());
@@ -191,7 +190,7 @@ public class BlueAuto extends OpMode {
 
             case INTAKE_CORNER_POLLEN:
                 robot.intake.startIntake();
-                tracker.update(false, false, 0.0, robotX);
+                tracker.update(false, false, 0.0, pose);
                 if (!follower.isBusy() || elapsed >= PATH_TIMEOUT_MS) {
                     setState(State.INTAKE_SETTLE);
                 }
@@ -199,7 +198,7 @@ public class BlueAuto extends OpMode {
 
             case INTAKE_SETTLE:
                 robot.intake.startIntake();
-                tracker.update(false, false, 0.0, robotX);
+                tracker.update(false, false, 0.0, pose);
                 if (elapsed >= INTAKE_SETTLE_MS) {
                     robot.intake.stopIntake();
                     if (tracker.isEncoderConnected()) {
@@ -212,7 +211,7 @@ public class BlueAuto extends OpMode {
 
             case LOOK_AT_OWN_HIVE:
                 // Re-center turret while turning back to face our original hive
-                tracker.update(false, false, 0.0, robotX);
+                tracker.update(false, false, 0.0, pose);
                 if (!follower.isBusy() || elapsed >= PATH_TIMEOUT_MS) {
                     tracker.cancelReturnToZero();
                     tracker.resetControllerState();
@@ -223,7 +222,7 @@ public class BlueAuto extends OpMode {
 
             case CHECK_HIVE_STATUS:
                 // Poll Limelight on Blue half (Pipeline 3) to check if the Blue Hive is still up
-                tracker.update(true, false, 0.0, robotX);
+                tracker.update(true, false, 0.0, pose);
                 HiveStatusChecker.HiveStatus status = hiveChecker.update(tracker.isTargetVisible(), elapsed);
                 if (status == HiveStatusChecker.HiveStatus.UP) {
                     // Hive did not tip — shoot the newly intaked 4 pollen into this same hive
@@ -242,7 +241,7 @@ public class BlueAuto extends OpMode {
             case SPINUP_SAME_HIVE:
                 robot.gate.close();
                 robot.shooter.setRPM(SHOOT_RPM);
-                tracker.update(true, false, 0.0, robotX);
+                tracker.update(true, false, 0.0, pose);
 
                 if (isReadyToShoot(elapsed)) {
                     robot.gate.open();
@@ -255,7 +254,7 @@ public class BlueAuto extends OpMode {
                 robot.shooter.setRPM(SHOOT_RPM);
                 robot.gate.open();
                 robot.intake.feedBalls();
-                tracker.update(true, false, 0.0, robotX);
+                tracker.update(true, false, 0.0, pose);
 
                 if (elapsed >= FEED_TIME_MS) {
                     robot.intake.stopFeeding();
@@ -267,7 +266,7 @@ public class BlueAuto extends OpMode {
                 break;
 
             case DRIVE_TO_MIDLINE:
-                tracker.update(false, false, 0.0, robotX);
+                tracker.update(false, false, 0.0, pose);
                 if (!follower.isBusy() || elapsed >= PATH_TIMEOUT_MS) {
                     robot.shooter.setRPM(SHOOT_RPM); // pre-spin while crossing to the Red half
                     follower.follow(otherHalfPath());
@@ -278,7 +277,7 @@ public class BlueAuto extends OpMode {
             case DRIVE_OTHER_HALF:
                 robot.shooter.setRPM(SHOOT_RPM);
                 // Crossing X = 72" automatically switches Limelight to RED_SIDE (Pipeline 2)
-                tracker.update(false, false, 0.0, robotX);
+                tracker.update(false, false, 0.0, pose);
                 if (!follower.isBusy() || elapsed >= PATH_TIMEOUT_MS) {
                     tracker.cancelReturnToZero();
                     tracker.resetControllerState();
@@ -289,7 +288,7 @@ public class BlueAuto extends OpMode {
             case SPINUP_OTHER_HIVE:
                 robot.gate.close();
                 robot.shooter.setRPM(SHOOT_RPM);
-                tracker.update(true, false, 0.0, robotX);
+                tracker.update(true, false, 0.0, pose);
 
                 if (isReadyToShoot(elapsed)) {
                     robot.gate.open();
@@ -302,7 +301,7 @@ public class BlueAuto extends OpMode {
                 robot.shooter.setRPM(SHOOT_RPM);
                 robot.gate.open();
                 robot.intake.feedBalls();
-                tracker.update(true, false, 0.0, robotX);
+                tracker.update(true, false, 0.0, pose);
 
                 if (elapsed >= FEED_TIME_MS) {
                     robot.intake.stopFeeding();

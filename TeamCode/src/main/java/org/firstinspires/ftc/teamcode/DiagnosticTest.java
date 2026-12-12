@@ -733,7 +733,7 @@ public class DiagnosticTest extends OpMode {
         double manualTurret = 0.0;
         if (gamepad2.dpad_left && !gamepad2.dpad_right) manualTurret = Turret.DEFAULT_TURRET_POWER;
         else if (gamepad2.dpad_right && !gamepad2.dpad_left) manualTurret = -Turret.DEFAULT_TURRET_POWER;
-        tracker.update(true, false, manualTurret, currentPose.x());
+        tracker.update(true, false, manualTurret, currentPose);
 
         if (gamepad2.x) robot.shooter.startFarShoot();
         else if (gamepad2.b) robot.shooter.startCloseShoot();

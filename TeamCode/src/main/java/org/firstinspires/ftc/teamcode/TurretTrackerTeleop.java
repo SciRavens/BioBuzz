@@ -90,13 +90,13 @@ public class TurretTrackerTeleop extends OpMode {
         }
 
         follower = Constants.create(hardwareMap);
-        // Seed field pose from Auto if available; otherwise place on the selected alliance's half
+        // Seed field pose from Auto if available; otherwise place at calibrated Red/Blue start pose
         if (Robot.lastKnownPose != null) {
             follower.setPose(Robot.lastKnownPose);
         } else if ("BLUE".equalsIgnoreCase(Robot.currentAlliance)) {
-            follower.setPose(new Pose(108.0, 72.0, Math.PI));
+            follower.setPose(new Pose(88.0, 135.0, Math.toRadians(270.0)));
         } else {
-            follower.setPose(new Pose(36.0, 72.0, 0.0));
+            follower.setPose(new Pose(56.0, 8.0, Math.toRadians(90.0)));
         }
 
         robot = new Robot(hardwareMap, telemetry);
@@ -242,7 +242,7 @@ public class TurretTrackerTeleop extends OpMode {
             manualTurretPower = -Turret.DEFAULT_TURRET_POWER;  // counter-clockwise
         }
 
-        tracker.update(autoTrackEnabled, autoFlywheelEnabled, manualTurretPower, currentPose.x());
+        tracker.update(autoTrackEnabled, autoFlywheelEnabled, manualTurretPower, currentPose);
 
         // ------------------ VOLTAGE CARGO TRACKER & POWER DRAIN MONITOR ------------------
         double drivetrainMagnitude = (Math.abs(xInput) + Math.abs(yInput) + Math.abs(turnInput)) * powerScale;

@@ -1,5 +1,6 @@
 package org.firstinspires.ftc.teamcode;
 
+import com.pedropathing.math.Pose;
 import com.qualcomm.hardware.limelightvision.Limelight3A;
 import com.qualcomm.robotcore.hardware.AnalogInput;
 import com.qualcomm.robotcore.hardware.HardwareMap;
@@ -35,9 +36,27 @@ public class TurretTracker {
         BLUE_SIDE
     }
 
+    public enum TrackingSource {
+        LIMELIGHT_AND_PINPOINT,
+        LIMELIGHT_ONLY,
+        PINPOINT_FALLBACK,
+        NONE
+    }
+
     public static final String DEFAULT_LIMELIGHT_NAME = "limelight";
     public static final String DEFAULT_ENCODER_NAME = "turretEncoder";
     public static final double METERS_TO_INCHES = 39.37007874;
+
+    // Measured Hive field coordinates (inches, 144x144 field; from Kushal's Pinpoint calibration)
+    public static final double DEFAULT_RED_GOAL_X = 57.0;
+    public static final double DEFAULT_RED_GOAL_Y = 118.0;
+    public static final double DEFAULT_BLUE_GOAL_X = 84.0;
+    public static final double DEFAULT_BLUE_GOAL_Y = 51.0;
+
+    // Pinpoint + Limelight fusion defaults
+    public static final double DEFAULT_HEADING_FF = 0.0012;        // power per deg/sec of chassis rotation
+    public static final double DEFAULT_PINPOINT_OFFSET_ALPHA = 0.20;
+    public static final double DEFAULT_MAX_PINPOINT_OFFSET_DEG = 25.0;
 
     // MelonBotics absolute encoder defaults (encoder gear : turret gear = 1 : 2.75)
     public static final double DEFAULT_ENCODER_PER_TURRET = 2.75;
@@ -81,6 +100,25 @@ public class TurretTracker {
     private double fieldMidlineXIn = FIELD_MIDLINE_X_IN;
     private double fieldHalfHysteresisIn = DEFAULT_FIELD_HALF_HYSTERESIS_IN;
     private double lastRobotXInches = Double.NaN;
+    private double lastRobotYInches = Double.NaN;
+    private double lastRobotHeadingDeg = Double.NaN;
+    private double prevRobotHeadingDeg = Double.NaN;
+    private double chassisHeadingVelDegPerSec = 0.0;
+
+    // Target Hive field coordinates for Pinpoint tracking
+    private double redGoalX = DEFAULT_RED_GOAL_X;
+    private double redGoalY = DEFAULT_RED_GOAL_Y;
+    private double blueGoalX = DEFAULT_BLUE_GOAL_X;
+    private double blueGoalY = DEFAULT_BLUE_GOAL_Y;
+    private double targetGoalX = DEFAULT_RED_GOAL_X;
+    private double targetGoalY = DEFAULT_RED_GOAL_Y;
+    private boolean pinpointFallbackEnabled = true;
+    private double kHeadingFF = DEFAULT_HEADING_FF;
+    private double pinpointAngleOffsetDeg = 0.0;
+    private double pinpointHiveAngleRelRobotDeg = Double.NaN;
+    private double pinpointDistanceInches = Double.NaN;
+    private double visionPinpointDiffDeg = Double.NaN;
+    private TrackingSource activeTrackingSource = TrackingSource.NONE;
 
     private String alliance = Robot.currentAlliance;
 
@@ -294,7 +332,51 @@ public class TurretTracker {
         this.activeFieldHalf = half;
         int desiredPipe = (half == FieldHalf.BLUE_SIDE) ? blueSidePipelineIndex : redSidePipelineIndex;
         int desiredTag = (half == FieldHalf.BLUE_SIDE) ? blueSideTagId : redSideTagId;
+        this.targetGoalX = (half == FieldHalf.BLUE_SIDE) ? blueGoalX : redGoalX;
+        this.targetGoalY = (half == FieldHalf.BLUE_SIDE) ? blueGoalY : redGoalY;
+        this.pinpointAngleOffsetDeg = 0.0;
         limelightVision.configureTarget(desiredPipe, desiredTag);
+    }
+
+    /**
+     * Sets the active target hive field coordinates (inches) used by Pinpoint tracking.
+     */
+    public void setTargetGoal(double goalX, double goalY) {
+        this.targetGoalX = goalX;
+        this.targetGoalY = goalY;
+        this.pinpointAngleOffsetDeg = 0.0;
+    }
+
+    public void setRedGoal(double goalX, double goalY) {
+        this.redGoalX = goalX;
+        this.redGoalY = goalY;
+        if (activeFieldHalf == FieldHalf.RED_SIDE) {
+            this.targetGoalX = goalX;
+            this.targetGoalY = goalY;
+            this.pinpointAngleOffsetDeg = 0.0;
+        }
+    }
+
+    public void setBlueGoal(double goalX, double goalY) {
+        this.blueGoalX = goalX;
+        this.blueGoalY = goalY;
+        if (activeFieldHalf == FieldHalf.BLUE_SIDE) {
+            this.targetGoalX = goalX;
+            this.targetGoalY = goalY;
+            this.pinpointAngleOffsetDeg = 0.0;
+        }
+    }
+
+    public void setPinpointFallbackEnabled(boolean enabled) {
+        this.pinpointFallbackEnabled = enabled;
+    }
+
+    public boolean isPinpointFallbackEnabled() {
+        return pinpointFallbackEnabled;
+    }
+
+    public void resetPinpointOffset() {
+        this.pinpointAngleOffsetDeg = 0.0;
     }
 
     /**
@@ -346,6 +428,8 @@ public class TurretTracker {
         lastControlErrorDeg = 0.0;
         commandedTurretPower = 0.0;
         lockedOnTarget = false;
+        prevRobotHeadingDeg = Double.NaN;
+        chassisHeadingVelDegPerSec = 0.0;
     }
 
     // ── Master Loop Updates ───────────────────────────────────────
@@ -355,7 +439,7 @@ public class TurretTracker {
      * and the currently configured field-half pipeline.
      */
     public void update(boolean autoTrackEnabled, boolean autoFlywheelEnabled, double manualPowerOverride) {
-        update(autoTrackEnabled, autoFlywheelEnabled, manualPowerOverride, Double.NaN);
+        update(autoTrackEnabled, autoFlywheelEnabled, manualPowerOverride, Double.NaN, Double.NaN, Double.NaN);
     }
 
     /**
@@ -366,6 +450,41 @@ public class TurretTracker {
                        boolean autoFlywheelEnabled,
                        double manualPowerOverride,
                        double robotXInches) {
+        update(autoTrackEnabled, autoFlywheelEnabled, manualPowerOverride, robotXInches, Double.NaN, Double.NaN);
+    }
+
+    /**
+     * Master loop update combining Pinpoint {@link Pose} (field coordinates &amp; heading) with
+     * Limelight 3A AprilTag vision.
+     */
+    public void update(boolean autoTrackEnabled,
+                       boolean autoFlywheelEnabled,
+                       double manualPowerOverride,
+                       Pose robotPose) {
+        if (robotPose == null) {
+            update(autoTrackEnabled, autoFlywheelEnabled, manualPowerOverride, Double.NaN, Double.NaN, Double.NaN);
+        } else {
+            update(autoTrackEnabled, autoFlywheelEnabled, manualPowerOverride,
+                    robotPose.x(), robotPose.y(), robotPose.heading());
+        }
+    }
+
+    /**
+     * Master loop update combining Pinpoint field pose ({@code robotXInches}, {@code robotYInches},
+     * {@code robotHeadingRad}) with Limelight 3A AprilTag vision:
+     * <ul>
+     *   <li>When the AprilTag is visible: tracks via Limelight optical angle, applies Pinpoint
+     *       rotational feedforward, and calibrates Pinpoint's angular bias.</li>
+     *   <li>When the AprilTag is not visible: falls back to Pinpoint field coordinates + MelonBotics
+     *       encoder to keep the turret aimed at the hive and bring the tag back into view.</li>
+     * </ul>
+     */
+    public void update(boolean autoTrackEnabled,
+                       boolean autoFlywheelEnabled,
+                       double manualPowerOverride,
+                       double robotXInches,
+                       double robotYInches,
+                       double robotHeadingRad) {
         long nowNs = System.nanoTime();
         double dtSec = (lastUpdateNs > 0L) ? Math.max(0.001, (nowNs - lastUpdateNs) / 1e9) : 0.02;
         lastUpdateNs = nowNs;
@@ -379,26 +498,84 @@ public class TurretTracker {
             updateFieldHalfFromRobotX(robotXInches);
         }
 
-        // 3. Read AprilTag-relative pose and robot-relative hive angle from LimelightVision
+        // 3. Compute Pinpoint field-to-hive angle, distance, and chassis rotational velocity
+        boolean hasPinpointPose = !Double.isNaN(robotXInches)
+                && !Double.isNaN(robotYInches)
+                && !Double.isNaN(robotHeadingRad);
+        if (hasPinpointPose) {
+            double headingDeg = Math.toDegrees(robotHeadingRad);
+            lastRobotXInches = robotXInches;
+            lastRobotYInches = robotYInches;
+            lastRobotHeadingDeg = headingDeg;
+            if (!Double.isNaN(prevRobotHeadingDeg)) {
+                double dHeadingDeg = LimelightVision.normalizeAngleDeg(headingDeg - prevRobotHeadingDeg);
+                chassisHeadingVelDegPerSec = dHeadingDeg / dtSec;
+            } else {
+                chassisHeadingVelDegPerSec = 0.0;
+            }
+            prevRobotHeadingDeg = headingDeg;
+            pinpointHiveAngleRelRobotDeg = computePinpointHiveAngleRelRobotDeg(
+                    robotXInches, robotYInches, headingDeg, targetGoalX, targetGoalY);
+            pinpointDistanceInches = computePinpointDistanceInches(
+                    robotXInches, robotYInches, targetGoalX, targetGoalY);
+        } else {
+            lastRobotYInches = Double.NaN;
+            lastRobotHeadingDeg = Double.NaN;
+            chassisHeadingVelDegPerSec = 0.0;
+            pinpointHiveAngleRelRobotDeg = Double.NaN;
+            pinpointDistanceInches = Double.NaN;
+        }
+
+        // 4. Read AprilTag-relative pose and robot-relative hive angle from LimelightVision
         latestVisionReading = limelightVision.update(currentAngleForLimit);
         boolean targetVisible = latestVisionReading.targetVisible;
-        double distanceInches = latestVisionReading.distanceInches;
+        double effectiveDistanceIn = latestVisionReading.distanceInches;
+
         if (targetVisible) {
+            activeTrackingSource = hasPinpointPose
+                    ? TrackingSource.LIMELIGHT_AND_PINPOINT
+                    : TrackingSource.LIMELIGHT_ONLY;
             aimErrorDeg = latestVisionReading.turretTurnAngleDeg;
             hiveAngleRelRobotDeg = latestVisionReading.hiveAngleRelRobotDeg;
             if (encoderConnected && !Double.isNaN(hiveAngleRelRobotDeg)) {
                 targetTurretAngleDeg = Math.max(-turretLimitDeg,
                         Math.min(turretLimitDeg, hiveAngleRelRobotDeg));
             }
+            // Cross-check Limelight against Pinpoint and gently calibrate Pinpoint angular bias
+            if (hasPinpointPose && !Double.isNaN(hiveAngleRelRobotDeg) && !Double.isNaN(pinpointHiveAngleRelRobotDeg)) {
+                visionPinpointDiffDeg = LimelightVision.normalizeAngleDeg(
+                        hiveAngleRelRobotDeg - pinpointHiveAngleRelRobotDeg);
+                pinpointAngleOffsetDeg = updatePinpointOffsetDeg(
+                        pinpointAngleOffsetDeg, hiveAngleRelRobotDeg, pinpointHiveAngleRelRobotDeg,
+                        DEFAULT_PINPOINT_OFFSET_ALPHA, DEFAULT_MAX_PINPOINT_OFFSET_DEG);
+            } else {
+                visionPinpointDiffDeg = Double.NaN;
+            }
+        } else if (pinpointFallbackEnabled && hasPinpointPose && encoderConnected
+                && !Double.isNaN(pinpointHiveAngleRelRobotDeg)) {
+            // Pinpoint coordinate fallback keeps turret aimed at the hive when AprilTag leaves FOV
+            activeTrackingSource = TrackingSource.PINPOINT_FALLBACK;
+            double correctedHiveAngle = LimelightVision.normalizeAngleDeg(
+                    pinpointHiveAngleRelRobotDeg + pinpointAngleOffsetDeg);
+            hiveAngleRelRobotDeg = correctedHiveAngle;
+            targetTurretAngleDeg = Math.max(-turretLimitDeg, Math.min(turretLimitDeg, correctedHiveAngle));
+            aimErrorDeg = computePinpointTurnErrorDeg(
+                    turretAngleDeg, pinpointHiveAngleRelRobotDeg, pinpointAngleOffsetDeg, turretLimitDeg);
+            visionPinpointDiffDeg = Double.NaN;
+            if (!Double.isNaN(pinpointDistanceInches) && pinpointDistanceInches > 1.0) {
+                effectiveDistanceIn = pinpointDistanceInches;
+            }
         } else {
+            activeTrackingSource = TrackingSource.NONE;
             hiveAngleRelRobotDeg = Double.NaN;
+            visionPinpointDiffDeg = Double.NaN;
             lockedOnTarget = false;
         }
 
-        // 4. Compute gentle distance-adjusted flywheel RPM from 3D AprilTag distance
-        if (targetVisible && distanceInches > 1.0) {
+        // 5. Compute gentle distance-adjusted flywheel RPM from Limelight 3D distance (or Pinpoint fallback)
+        if ((targetVisible || activeTrackingSource == TrackingSource.PINPOINT_FALLBACK) && effectiveDistanceIn > 1.0) {
             computedTargetRpm = computeDistanceAdjustedRpm(
-                    distanceInches, baseRpm, referenceDistanceIn, rpmPerInch, minRpm, maxRpm);
+                    effectiveDistanceIn, baseRpm, referenceDistanceIn, rpmPerInch, minRpm, maxRpm);
         } else {
             computedTargetRpm = baseRpm;
         }
@@ -406,7 +583,7 @@ public class TurretTracker {
             shooter.setRPM(computedTargetRpm);
         }
 
-        // 5. Manual override takes top priority (and cancels any return-to-zero)
+        // 6. Manual override takes top priority (and cancels any return-to-zero)
         if (Math.abs(manualPowerOverride) > 1e-3) {
             returningToZero = false;
             resetControllerState();
@@ -419,7 +596,7 @@ public class TurretTracker {
             return;
         }
 
-        // 6. Active Return-to-Zero via MelonBotics absolute encoder
+        // 7. Active Return-to-Zero via MelonBotics absolute encoder
         if (returningToZero) {
             if (!encoderConnected) {
                 returningToZero = false;
@@ -451,17 +628,23 @@ public class TurretTracker {
             return;
         }
 
-        // 7. Standby when auto-tracking is disabled
+        // 8. Standby when auto-tracking is disabled
         if (!autoTrackEnabled) {
             commandedTurretPower = 0.0;
             lastControlErrorDeg = aimErrorDeg;
             applyTurretPower(0.0);
-            trackingStatus = targetVisible ? "STANDBY (TAG " + latestVisionReading.tagId + ")" : "STANDBY (NO TAG)";
+            if (targetVisible) {
+                trackingStatus = "STANDBY (TAG " + latestVisionReading.tagId + ")";
+            } else if (activeTrackingSource == TrackingSource.PINPOINT_FALLBACK) {
+                trackingStatus = "STANDBY (PINPOINT)";
+            } else {
+                trackingStatus = "STANDBY (NO TARGET)";
+            }
             return;
         }
 
-        // 8. No AprilTag visible in active side pipeline
-        if (!targetVisible) {
+        // 9. Neither AprilTag nor Pinpoint fallback available
+        if (activeTrackingSource == TrackingSource.NONE) {
             commandedTurretPower = 0.0;
             lockedOnTarget = false;
             applyTurretPower(0.0);
@@ -471,18 +654,25 @@ public class TurretTracker {
             return;
         }
 
-        // 9. AprilTag-relative closed-loop turret tracking
-        double rawPower = computeTurretPower(
+        // 10. Closed-loop turret tracking (Limelight + Pinpoint heading FF, or Pinpoint fallback)
+        double ffPower = hasPinpointPose
+                ? computeHeadingFeedforwardPower(chassisHeadingVelDegPerSec, kHeadingFF, invertTurretDirection)
+                : 0.0;
+        double pdPower = computeTurretPower(
                 aimErrorDeg, lastControlErrorDeg, commandedTurretPower, dtSec,
                 kP, kD, deadbandDeg, minPower, maxPower, maxAccelPerSec, invertTurretDirection);
-        commandedTurretPower = applySoftLimit(rawPower, currentAngleForLimit, turretLimitDeg);
+        double combinedPower = Math.max(-maxPower, Math.min(maxPower, pdPower + ffPower));
+        commandedTurretPower = applySoftLimit(combinedPower, currentAngleForLimit, turretLimitDeg);
         lastControlErrorDeg = aimErrorDeg;
         lockedOnTarget = Math.abs(aimErrorDeg) <= deadbandDeg;
 
         applyTurretPower(commandedTurretPower);
-        trackingStatus = lockedOnTarget
-                ? "LOCKED TAG " + latestVisionReading.tagId
-                : "TRACKING TAG " + latestVisionReading.tagId;
+        if (activeTrackingSource == TrackingSource.PINPOINT_FALLBACK) {
+            trackingStatus = lockedOnTarget ? "PINPOINT LOCKED" : "PINPOINT TRACKING";
+        } else {
+            String suffix = (activeTrackingSource == TrackingSource.LIMELIGHT_AND_PINPOINT) ? " + PP" : "";
+            trackingStatus = (lockedOnTarget ? "LOCKED TAG " : "TRACKING TAG ") + latestVisionReading.tagId + suffix;
+        }
     }
 
     private void applyTurretPower(double power) {
@@ -634,6 +824,83 @@ public class TurretTracker {
         return power;
     }
 
+    /**
+     * Computes the angle of the target hive with respect to the robot chassis (+CCW/left, 0° forward)
+     * from Pinpoint odometry coordinates and heading.
+     */
+    public static double computePinpointHiveAngleRelRobotDeg(double robotX,
+                                                             double robotY,
+                                                             double robotHeadingDeg,
+                                                             double goalX,
+                                                             double goalY) {
+        if (Double.isNaN(robotX) || Double.isNaN(robotY) || Double.isNaN(robotHeadingDeg)
+                || Double.isNaN(goalX) || Double.isNaN(goalY)) {
+            return Double.NaN;
+        }
+        double fieldAngleDeg = Math.toDegrees(Math.atan2(goalY - robotY, goalX - robotX));
+        return LimelightVision.normalizeAngleDeg(fieldAngleDeg - robotHeadingDeg);
+    }
+
+    /**
+     * Computes planar distance (inches) from Pinpoint robot coordinates to target hive coordinates.
+     */
+    public static double computePinpointDistanceInches(double robotX, double robotY, double goalX, double goalY) {
+        if (Double.isNaN(robotX) || Double.isNaN(robotY) || Double.isNaN(goalX) || Double.isNaN(goalY)) {
+            return Double.NaN;
+        }
+        return Math.hypot(goalX - robotX, goalY - robotY);
+    }
+
+    /**
+     * Computes turret turn error (+CW/right, -CCW/left) from Pinpoint's hive angle and the current
+     * turret encoder angle, clamping the target turret angle inside {@code ±turretLimitDeg}.
+     */
+    public static double computePinpointTurnErrorDeg(double currentTurretAngleDeg,
+                                                     double pinpointHiveAngleRelRobotDeg,
+                                                     double pinpointOffsetDeg,
+                                                     double turretLimitDeg) {
+        double corrected = LimelightVision.normalizeAngleDeg(pinpointHiveAngleRelRobotDeg + pinpointOffsetDeg);
+        double clampedTarget = (turretLimitDeg > 0.0)
+                ? Math.max(-turretLimitDeg, Math.min(turretLimitDeg, corrected))
+                : corrected;
+        return currentTurretAngleDeg - clampedTarget;
+    }
+
+    /**
+     * Computes rotational feedforward power to counter-rotate the turret as the robot chassis spins.
+     * Positive chassis heading velocity (CCW) requires positive turret power (CW) to stay on target.
+     */
+    public static double computeHeadingFeedforwardPower(double headingVelDegPerSec,
+                                                        double kHeadingFF,
+                                                        boolean invertDirection) {
+        if (Double.isNaN(headingVelDegPerSec) || kHeadingFF == 0.0) {
+            return 0.0;
+        }
+        double ff = kHeadingFF * headingVelDegPerSec;
+        if (invertDirection) {
+            ff = -ff;
+        }
+        return Math.max(-0.35, Math.min(0.35, ff));
+    }
+
+    /**
+     * Smoothly updates the Pinpoint angular bias estimate from Limelight observations so that
+     * Pinpoint fallback takes over seamlessly if the AprilTag leaves the camera FOV.
+     */
+    public static double updatePinpointOffsetDeg(double currentOffsetDeg,
+                                                 double limelightHiveAngleRelRobotDeg,
+                                                 double pinpointHiveAngleRelRobotDeg,
+                                                 double alpha,
+                                                 double maxOffsetDeg) {
+        if (Double.isNaN(limelightHiveAngleRelRobotDeg) || Double.isNaN(pinpointHiveAngleRelRobotDeg)) {
+            return currentOffsetDeg;
+        }
+        double diff = LimelightVision.normalizeAngleDeg(limelightHiveAngleRelRobotDeg - pinpointHiveAngleRelRobotDeg);
+        double blended = alpha * diff + (1.0 - alpha) * currentOffsetDeg;
+        double limit = Math.abs(maxOffsetDeg);
+        return Math.max(-limit, Math.min(limit, blended));
+    }
+
     // ── Live-Tuning Getters & Setters ─────────────────────────────
 
     public double getStaticOffsetDeg() { return limelightVision.getStaticOffsetDeg(); }
@@ -664,6 +931,13 @@ public class TurretTracker {
     public LimelightVision.AprilTagReading getLatestVisionReading() { return latestVisionReading; }
     public double getTurretTurnAngleDeg() { return aimErrorDeg; }
     public double getHiveAngleRelRobotDeg() { return hiveAngleRelRobotDeg; }
+    public TrackingSource getActiveTrackingSource() { return activeTrackingSource; }
+    public double getPinpointHiveAngleRelRobotDeg() { return pinpointHiveAngleRelRobotDeg; }
+    public double getPinpointDistanceInches() { return pinpointDistanceInches; }
+    public double getPinpointAngleOffsetDeg() { return pinpointAngleOffsetDeg; }
+    public double getVisionPinpointDiffDeg() { return visionPinpointDiffDeg; }
+    public double getTargetGoalX() { return targetGoalX; }
+    public double getTargetGoalY() { return targetGoalY; }
 
     public String getAlliance() { return alliance; }
     public FieldHalf getActiveFieldHalf() { return activeFieldHalf; }
@@ -702,12 +976,19 @@ public class TurretTracker {
     public void addTelemetry(Telemetry telemetry) {
         if (telemetry == null) return;
 
-        telemetry.addLine("=== APRILTAG TURRET TRACKER ===");
-        telemetry.addData("Tracker Status", "%s | Side=%s | AutoHalf=%s | RobotX=%s",
+        telemetry.addLine("=== APRILTAG + PINPOINT TURRET TRACKER ===");
+        telemetry.addData("Tracker Status", "%s | Source=%s | Side=%s | AutoHalf=%s",
                 trackingStatus,
+                activeTrackingSource,
                 activeFieldHalf,
-                autoFieldHalfSwitchEnabled ? "ON" : "OFF",
-                Double.isNaN(lastRobotXInches) ? "--" : String.format(Locale.US, "%.1f\"", lastRobotXInches));
+                autoFieldHalfSwitchEnabled ? "ON" : "OFF");
+        telemetry.addData("Pinpoint Hive", String.format(Locale.US,
+                "Goal=(%.0f,%.0f) | HiveRelRobot=%s | Dist=%s | Offset=%+.2f° | LL-PP=%s",
+                targetGoalX, targetGoalY,
+                LimelightVision.formatAngleDeg(pinpointHiveAngleRelRobotDeg),
+                Double.isNaN(pinpointDistanceInches) ? "--" : String.format(Locale.US, "%.1f\"", pinpointDistanceInches),
+                pinpointAngleOffsetDeg,
+                LimelightVision.formatAngleDeg(visionPinpointDiffDeg)));
         limelightVision.addTelemetry(telemetry);
         telemetry.addData("Melon Encoder", encoderConnected
                 ? String.format(Locale.US, "angle=%.1f° / ±%.0f° (raw=%.1f° %.2fV)%s",

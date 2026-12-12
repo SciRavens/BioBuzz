@@ -273,5 +273,50 @@ public class PowerAndTurretLogicTest {
         assertEquals("RED", tracker.getAlliance());
         assertEquals(0, tracker.getPipelineIndex());
         assertEquals(4, tracker.getLimelightVision().getTargetTagId());
+        assertEquals(TurretTracker.DEFAULT_RED_GOAL_X, tracker.getTargetGoalX(), 1e-6);
+        assertEquals(TurretTracker.DEFAULT_RED_GOAL_Y, tracker.getTargetGoalY(), 1e-6);
+    }
+
+    @Test
+    public void testPinpointHiveAngleAndDistance() {
+        // Robot at (57, 8) facing +Y (90 deg), Red Hive at (57, 118) -> straight ahead (0 deg), dist 110 in
+        assertEquals(0.0,
+                TurretTracker.computePinpointHiveAngleRelRobotDeg(57.0, 8.0, 90.0, 57.0, 118.0), 1e-6);
+        assertEquals(110.0,
+                TurretTracker.computePinpointDistanceInches(57.0, 8.0, 57.0, 118.0), 1e-6);
+
+        // Robot at (0, 0) facing +X (0 deg), hive at (10, 10) -> +45 deg CCW (left)
+        assertEquals(45.0,
+                TurretTracker.computePinpointHiveAngleRelRobotDeg(0.0, 0.0, 0.0, 10.0, 10.0), 1e-6);
+
+        // Robot at (0, 0) facing +Y (90 deg), hive at (10, 10) -> -45 deg CW (right)
+        assertEquals(-45.0,
+                TurretTracker.computePinpointHiveAngleRelRobotDeg(0.0, 0.0, 90.0, 10.0, 10.0), 1e-6);
+
+        // NaN safety
+        assertTrue(Double.isNaN(
+                TurretTracker.computePinpointHiveAngleRelRobotDeg(Double.NaN, 0.0, 0.0, 57.0, 118.0)));
+    }
+
+    @Test
+    public void testPinpointTurnErrorHeadingFeedforwardAndOffsetCalibration() {
+        // Turret at 0 deg, hive at +30 deg CCW -> error is -30 deg (turn CCW)
+        assertEquals(-30.0, TurretTracker.computePinpointTurnErrorDeg(0.0, 30.0, 0.0, 170.0), 1e-6);
+
+        // Turret at +30 deg CCW, hive at +20 deg CCW -> error is +10 deg (turn CW)
+        assertEquals(10.0, TurretTracker.computePinpointTurnErrorDeg(30.0, 20.0, 0.0, 170.0), 1e-6);
+
+        // Clamped to +/-170 deg soft limit
+        assertEquals(-170.0, TurretTracker.computePinpointTurnErrorDeg(0.0, 180.0, 0.0, 170.0), 1e-6);
+
+        // Positive chassis CCW rotation (+100 deg/s) -> positive CW turret feedforward power
+        assertEquals(0.12, TurretTracker.computeHeadingFeedforwardPower(100.0, 0.0012, false), 1e-6);
+        assertEquals(-0.12, TurretTracker.computeHeadingFeedforwardPower(100.0, 0.0012, true), 1e-6);
+
+        // Limelight-to-Pinpoint offset calibration smoothly learns bias and clamps at maxOffsetDeg
+        double offset = TurretTracker.updatePinpointOffsetDeg(0.0, 25.0, 20.0, 0.20, 25.0);
+        assertEquals(1.0, offset, 1e-6);
+        double clamped = TurretTracker.updatePinpointOffsetDeg(24.0, 60.0, 0.0, 0.50, 25.0);
+        assertEquals(25.0, clamped, 1e-6);
     }
 }
