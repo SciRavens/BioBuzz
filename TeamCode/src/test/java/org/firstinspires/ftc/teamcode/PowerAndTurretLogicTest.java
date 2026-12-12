@@ -254,16 +254,24 @@ public class PowerAndTurretLogicTest {
 
     @Test
     public void testAllianceSwitchesPipeline() {
-        assertEquals(3, Robot.PIPELINE_ID_BLUE);
-        assertEquals(2, Robot.PIPELINE_ID_RED);
+        // RedHive: p0, tag 4 | BlueHive: p2, tag 3
+        assertEquals(2, Robot.PIPELINE_ID_BLUE);
+        assertEquals(3, Robot.BLUE_TARGET_TAG_ID);
+        assertEquals(0, Robot.PIPELINE_ID_RED);
+        assertEquals(4, Robot.RED_TARGET_TAG_ID);
 
         TurretTracker tracker = new TurretTracker(null, null, null);
+        assertNotNull(tracker.getLimelightVision());
+        assertTrue(Double.isNaN(tracker.getHiveAngleRelRobotDeg()));
+
         tracker.setAlliance("BLUE");
         assertEquals("BLUE", tracker.getAlliance());
-        assertEquals(3, tracker.getPipelineIndex());
+        assertEquals(2, tracker.getPipelineIndex());
+        assertEquals(3, tracker.getLimelightVision().getTargetTagId());
 
         tracker.setAlliance("RED");
         assertEquals("RED", tracker.getAlliance());
-        assertEquals(2, tracker.getPipelineIndex());
+        assertEquals(0, tracker.getPipelineIndex());
+        assertEquals(4, tracker.getLimelightVision().getTargetTagId());
     }
 }

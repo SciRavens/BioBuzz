@@ -1,18 +1,10 @@
 package org.firstinspires.ftc.teamcode;
 
-import com.qualcomm.hardware.limelightvision.LLResult;
-import com.qualcomm.hardware.limelightvision.LLResultTypes;
-import com.qualcomm.hardware.limelightvision.LLStatus;
 import com.qualcomm.hardware.limelightvision.Limelight3A;
 import com.qualcomm.robotcore.hardware.AnalogInput;
 import com.qualcomm.robotcore.hardware.HardwareMap;
 import org.firstinspires.ftc.robotcore.external.Telemetry;
-import org.firstinspires.ftc.robotcore.external.navigation.AngleUnit;
-import org.firstinspires.ftc.robotcore.external.navigation.Pose3D;
-import org.firstinspires.ftc.robotcore.external.navigation.Position;
 
-import java.util.ArrayList;
-import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
 
@@ -74,7 +66,7 @@ public class TurretTracker {
     public static final int DEFAULT_MIN_RPM = 1400;
     public static final int DEFAULT_MAX_RPM = 1650;
 
-    private Limelight3A limelight;
+    private final LimelightVision limelightVision;
     private AnalogInput turretEncoder;
     private final Turret turret;
     private final Shooter shooter;
@@ -82,6 +74,8 @@ public class TurretTracker {
     // Field-half & pipeline configuration
     private int redSidePipelineIndex = Robot.PIPELINE_ID_RED;
     private int blueSidePipelineIndex = Robot.PIPELINE_ID_BLUE;
+    private int redSideTagId = Robot.RED_TARGET_TAG_ID;
+    private int blueSideTagId = Robot.BLUE_TARGET_TAG_ID;
     private FieldHalf activeFieldHalf = FieldHalf.RED_SIDE;
     private boolean autoFieldHalfSwitchEnabled = false;
     private double fieldMidlineXIn = FIELD_MIDLINE_X_IN;
@@ -89,11 +83,6 @@ public class TurretTracker {
     private double lastRobotXInches = Double.NaN;
 
     private String alliance = Robot.currentAlliance;
-    private int pipelineIndex = Robot.PIPELINE_ID_RED;
-    private int activeLimelightPipeline = -1;
-    private long lastPipelineSwitchMs = 0L;
-    private String activePipelineType = "UNKNOWN";
-    private boolean limelightConnected = false;
 
     // MelonBotics absolute encoder state
     private boolean encoderConnected = false;
@@ -111,7 +100,6 @@ public class TurretTracker {
     private double returnToZeroDeadbandDeg = DEFAULT_RETURN_TO_ZERO_DEADBAND_DEG;
 
     // Live-tunable aiming parameters
-    private double staticOffsetDeg = DEFAULT_STATIC_OFFSET_DEG;
     private double kP = DEFAULT_KP;
     private double kD = DEFAULT_KD;
     private double deadbandDeg = DEFAULT_DEADBAND_DEG;
@@ -127,25 +115,11 @@ public class TurretTracker {
     private int minRpm = DEFAULT_MIN_RPM;
     private int maxRpm = DEFAULT_MAX_RPM;
 
-    // Latest AprilTag-relative vision state
-    private boolean resultValid = false;
-    private boolean targetVisible = false;
-    private int lockedTagId = -1;
-    private final List<Integer> visibleTagIds = new ArrayList<>();
-
-    private double tagRightIn = 0.0;
-    private double tagUpIn = 0.0;
-    private double tagForwardIn = 0.0;
-    private double robotRelTagXIn = 0.0;
-    private double robotRelTagZIn = 0.0;
-    private double robotRelTagYawDeg = 0.0;
-
-    private double rawTxDeg = 0.0;
-    private double rawBearingDeg = 0.0;
-    private double filteredBearingDeg = 0.0;
-    private double targetArea = 0.0;
+    // Latest AprilTag-relative vision state (populated from LimelightVision)
+    private LimelightVision.AprilTagReading latestVisionReading =
+            LimelightVision.AprilTagReading.empty(false, java.util.Collections.emptyList());
     private double aimErrorDeg = 0.0;
-    private double distanceInches = 0.0;
+    private double hiveAngleRelRobotDeg = Double.NaN;
 
     private double commandedTurretPower = 0.0;
     private double lastControlErrorDeg = 0.0;
@@ -153,8 +127,6 @@ public class TurretTracker {
     private boolean lockedOnTarget = false;
     private long lastUpdateNs = 0L;
 
-    private double limelightFps = 0.0;
-    private double limelightLatencyMs = 0.0;
     private String trackingStatus = "INIT";
 
     public TurretTracker(HardwareMap hardwareMap, Turret turret, Shooter shooter) {
@@ -176,19 +148,7 @@ public class TurretTracker {
                           Shooter shooter) {
         this.turret = turret;
         this.shooter = shooter;
-
-        if (existingLimelight != null) {
-            this.limelight = existingLimelight;
-            this.limelightConnected = true;
-        } else if (hardwareMap != null) {
-            try {
-                this.limelight = hardwareMap.get(Limelight3A.class, DEFAULT_LIMELIGHT_NAME);
-                this.limelightConnected = true;
-            } catch (Exception e) {
-                this.limelight = null;
-                this.limelightConnected = false;
-            }
-        }
+        this.limelightVision = new LimelightVision(existingLimelight, hardwareMap, DEFAULT_LIMELIGHT_NAME);
 
         if (existingEncoder != null) {
             attachEncoder(existingEncoder);
@@ -224,12 +184,7 @@ public class TurretTracker {
      */
     public void start() {
         lastUpdateNs = System.nanoTime();
-        if (limelight != null) {
-            try {
-                limelight.start();
-                limelight.pipelineSwitch(pipelineIndex);
-            } catch (Exception ignored) {}
-        }
+        limelightVision.start();
     }
 
     /**
@@ -241,11 +196,7 @@ public class TurretTracker {
             turret.stop();
         }
         commandedTurretPower = 0.0;
-        if (limelight != null) {
-            try {
-                limelight.stop();
-            } catch (Exception ignored) {}
-        }
+        limelightVision.stop();
     }
 
     // ── MelonBotics Absolute Encoder & Return-to-Zero Controls ────
@@ -318,7 +269,7 @@ public class TurretTracker {
 
     /**
      * Selects the alliance / field half and immediately switches the Limelight pipeline
-     * (BLUE -> Pipeline 3, RED -> Pipeline 2).
+     * (BLUE -> Pipeline 2 / Tag 3, RED -> Pipeline 0 / Tag 4).
      */
     public void setAlliance(String alliance) {
         if ("BLUE".equalsIgnoreCase(alliance)) {
@@ -331,7 +282,8 @@ public class TurretTracker {
     }
 
     /**
-     * Switches the active field half and commands the Limelight to that side's AprilTag pipeline.
+     * Switches the active field half and commands the Limelight to that side's AprilTag pipeline
+     * and hive AprilTag ID.
      */
     public void setFieldHalf(FieldHalf half) {
         if (half == null) {
@@ -339,7 +291,8 @@ public class TurretTracker {
         }
         this.activeFieldHalf = half;
         int desiredPipe = (half == FieldHalf.BLUE_SIDE) ? blueSidePipelineIndex : redSidePipelineIndex;
-        setPipelineIndex(desiredPipe);
+        int desiredTag = (half == FieldHalf.BLUE_SIDE) ? blueSideTagId : redSideTagId;
+        limelightVision.configureTarget(desiredPipe, desiredTag);
     }
 
     /**
@@ -383,28 +336,11 @@ public class TurretTracker {
      * Commands the Limelight to switch to {@code index}.
      */
     public void setPipelineIndex(int index) {
-        this.pipelineIndex = index;
-        sendPipelineSwitchNow(index);
-    }
-
-    private void sendPipelineSwitchNow(int index) {
-        lastPipelineSwitchMs = System.currentTimeMillis();
-        if (limelight != null) {
-            try {
-                limelight.pipelineSwitch(index);
-            } catch (Exception ignored) {}
-        }
-    }
-
-    private void ensurePipelineIndex() {
-        long now = System.currentTimeMillis();
-        if (now - lastPipelineSwitchMs >= 500L) {
-            sendPipelineSwitchNow(pipelineIndex);
-        }
+        limelightVision.setPipelineIndex(index);
     }
 
     public void resetControllerState() {
-        filteredBearingDeg = 0.0;
+        limelightVision.resetFilter();
         lastControlErrorDeg = 0.0;
         commandedTurretPower = 0.0;
         lockedOnTarget = false;
@@ -441,8 +377,21 @@ public class TurretTracker {
             updateFieldHalfFromRobotX(robotXInches);
         }
 
-        // 3. Read AprilTag-relative pose from Limelight
-        readLimelightAprilTags();
+        // 3. Read AprilTag-relative pose and robot-relative hive angle from LimelightVision
+        latestVisionReading = limelightVision.update(currentAngleForLimit);
+        boolean targetVisible = latestVisionReading.targetVisible;
+        double distanceInches = latestVisionReading.distanceInches;
+        if (targetVisible) {
+            aimErrorDeg = latestVisionReading.turretTurnAngleDeg;
+            hiveAngleRelRobotDeg = latestVisionReading.hiveAngleRelRobotDeg;
+            if (encoderConnected && !Double.isNaN(hiveAngleRelRobotDeg)) {
+                targetTurretAngleDeg = Math.max(-turretLimitDeg,
+                        Math.min(turretLimitDeg, hiveAngleRelRobotDeg));
+            }
+        } else {
+            hiveAngleRelRobotDeg = Double.NaN;
+            lockedOnTarget = false;
+        }
 
         // 4. Compute gentle distance-adjusted flywheel RPM from 3D AprilTag distance
         if (targetVisible && distanceInches > 1.0) {
@@ -505,7 +454,7 @@ public class TurretTracker {
             commandedTurretPower = 0.0;
             lastControlErrorDeg = aimErrorDeg;
             applyTurretPower(0.0);
-            trackingStatus = targetVisible ? "STANDBY (TAG " + lockedTagId + ")" : "STANDBY (NO TAG)";
+            trackingStatus = targetVisible ? "STANDBY (TAG " + latestVisionReading.tagId + ")" : "STANDBY (NO TAG)";
             return;
         }
 
@@ -514,8 +463,8 @@ public class TurretTracker {
             commandedTurretPower = 0.0;
             lockedOnTarget = false;
             applyTurretPower(0.0);
-            trackingStatus = limelightConnected
-                    ? "NO TAG (" + activeFieldHalf + " PIPE " + pipelineIndex + ")"
+            trackingStatus = limelightVision.isConnected()
+                    ? "NO TAG (" + activeFieldHalf + " PIPE " + limelightVision.getPipelineIndex() + ")"
                     : "LIMELIGHT DISCONNECTED";
             return;
         }
@@ -530,8 +479,8 @@ public class TurretTracker {
 
         applyTurretPower(commandedTurretPower);
         trackingStatus = lockedOnTarget
-                ? "LOCKED TAG " + lockedTagId
-                : "TRACKING TAG " + lockedTagId;
+                ? "LOCKED TAG " + latestVisionReading.tagId
+                : "TRACKING TAG " + latestVisionReading.tagId;
     }
 
     private void applyTurretPower(double power) {
@@ -545,128 +494,10 @@ public class TurretTracker {
         }
     }
 
-    /**
-     * Reads AprilTag fiducial results from Limelight 3A and extracts the tag's 3D position
-     * relative to the camera ({@code targetPoseCameraSpace}) and the camera's 3D position
-     * relative to the tag ({@code cameraPoseTargetSpace}).
-     */
-    private void readLimelightAprilTags() {
-        visibleTagIds.clear();
-        targetVisible = false;
-        lockedTagId = -1;
-        resultValid = false;
-        tagRightIn = 0.0;
-        tagUpIn = 0.0;
-        tagForwardIn = 0.0;
-        robotRelTagXIn = 0.0;
-        robotRelTagZIn = 0.0;
-        robotRelTagYawDeg = 0.0;
-        distanceInches = 0.0;
-
-        if (limelight == null) {
-            return;
-        }
-
-        // Check Limelight status & enforce active side pipeline
-        try {
-            LLStatus status = limelight.getStatus();
-            if (status != null) {
-                limelightFps = status.getFps();
-                activeLimelightPipeline = status.getPipelineIndex();
-                activePipelineType = status.getPipelineType() != null ? status.getPipelineType() : "UNKNOWN";
-                if (activeLimelightPipeline != pipelineIndex) {
-                    ensurePipelineIndex();
-                }
-            }
-        } catch (Exception ignored) {}
-
-        LLResult result;
-        try {
-            result = limelight.getLatestResult();
-        } catch (Exception e) {
-            return;
-        }
-
-        if (result == null || !result.isValid()) {
-            return;
-        }
-
-        resultValid = true;
-        limelightLatencyMs = result.getCaptureLatency() + result.getTargetingLatency();
-        if (result.getPipelineIndex() != pipelineIndex) {
-            ensurePipelineIndex();
-        }
-
-        // Select the largest/closest visible AprilTag from the active side's pipeline
-        List<LLResultTypes.FiducialResult> fiducials = result.getFiducialResults();
-        LLResultTypes.FiducialResult bestTag = null;
-        double bestTagArea = -1.0;
-        if (fiducials != null) {
-            for (LLResultTypes.FiducialResult fr : fiducials) {
-                if (fr == null) continue;
-                visibleTagIds.add(fr.getFiducialId());
-                double area = fr.getTargetArea();
-                if (bestTag == null || area > bestTagArea) {
-                    bestTag = fr;
-                    bestTagArea = area;
-                }
-            }
-        }
-
-        if (bestTag == null) {
-            lockedOnTarget = false;
-            targetArea = 0.0;
-            return;
-        }
-
-        targetVisible = true;
-        lockedTagId = bestTag.getFiducialId();
-        rawTxDeg = bestTag.getTargetXDegrees();
-        targetArea = bestTag.getTargetArea();
-
-        // 1. Tag position relative to camera (targetPoseCameraSpace: +X right, +Y up, +Z forward)
-        double tagXMeters = 0.0;
-        double tagZMeters = 0.0;
-        Pose3D targetPoseCamSpace = bestTag.getTargetPoseCameraSpace();
-        if (targetPoseCamSpace != null && targetPoseCamSpace.getPosition() != null) {
-            Position tPos = targetPoseCamSpace.getPosition();
-            tagXMeters = tPos.x;
-            tagZMeters = tPos.z;
-            tagRightIn = metersToInches(tPos.x);
-            tagUpIn = metersToInches(tPos.y);
-            tagForwardIn = metersToInches(tPos.z);
-            distanceInches = metersToInches(Math.hypot(tPos.x, tPos.z));
-        }
-
-        // 2. Camera/robot position relative to the AprilTag (cameraPoseTargetSpace)
-        Pose3D camPoseTargetSpace = bestTag.getCameraPoseTargetSpace();
-        if (camPoseTargetSpace != null) {
-            if (camPoseTargetSpace.getPosition() != null) {
-                Position cPos = camPoseTargetSpace.getPosition();
-                robotRelTagXIn = metersToInches(cPos.x);
-                robotRelTagZIn = metersToInches(cPos.z);
-            }
-            if (camPoseTargetSpace.getOrientation() != null) {
-                robotRelTagYawDeg = camPoseTargetSpace.getOrientation().getYaw(AngleUnit.DEGREES);
-            }
-        }
-
-        // 3. Bearing directly from 3D tag-relative position (fallback to 2D tx if Z unavailable)
-        rawBearingDeg = computeBearingFromCameraSpace(tagXMeters, tagZMeters, rawTxDeg);
-        filteredBearingDeg = DEFAULT_BEARING_FILTER_ALPHA * rawBearingDeg
-                + (1.0 - DEFAULT_BEARING_FILTER_ALPHA) * filteredBearingDeg;
-        aimErrorDeg = computeAimErrorDeg(filteredBearingDeg, staticOffsetDeg);
-
-        if (encoderConnected) {
-            targetTurretAngleDeg = Math.max(-turretLimitDeg,
-                    Math.min(turretLimitDeg, turretAngleDeg - aimErrorDeg));
-        }
-    }
-
     // ── Pure Calculation Helpers (Unit-Testable) ──────────────────
 
     public static double metersToInches(double meters) {
-        return meters * METERS_TO_INCHES;
+        return LimelightVision.metersToInches(meters);
     }
 
     /**
@@ -711,17 +542,14 @@ public class TurretTracker {
     public static double computeBearingFromCameraSpace(double tagRightMeters,
                                                        double tagForwardMeters,
                                                        double fallbackTxDeg) {
-        if (tagForwardMeters > 0.05) {
-            return Math.toDegrees(Math.atan2(tagRightMeters, tagForwardMeters));
-        }
-        return fallbackTxDeg;
+        return LimelightVision.computeBearingFromCameraSpace(tagRightMeters, tagForwardMeters, fallbackTxDeg);
     }
 
     /**
      * Computes aim error in degrees relative to the AprilTag bearing and optional static trim.
      */
     public static double computeAimErrorDeg(double bearingDeg, double staticOffsetDeg) {
-        return bearingDeg - staticOffsetDeg;
+        return LimelightVision.computeTurretTurnAngleDeg(bearingDeg, staticOffsetDeg);
     }
 
     /**
@@ -806,9 +634,9 @@ public class TurretTracker {
 
     // ── Live-Tuning Getters & Setters ─────────────────────────────
 
-    public double getStaticOffsetDeg() { return staticOffsetDeg; }
-    public void setStaticOffsetDeg(double deg) { this.staticOffsetDeg = deg; }
-    public void adjustStaticOffsetDeg(double deltaDeg) { this.staticOffsetDeg += deltaDeg; }
+    public double getStaticOffsetDeg() { return limelightVision.getStaticOffsetDeg(); }
+    public void setStaticOffsetDeg(double deg) { limelightVision.setStaticOffsetDeg(deg); }
+    public void adjustStaticOffsetDeg(double deltaDeg) { limelightVision.adjustStaticOffsetDeg(deltaDeg); }
 
     public boolean isInvertTurretDirection() { return invertTurretDirection; }
     public void setInvertTurretDirection(boolean invert) { this.invertTurretDirection = invert; }
@@ -830,31 +658,36 @@ public class TurretTracker {
 
     // ── State Accessors ───────────────────────────────────────────
 
+    public LimelightVision getLimelightVision() { return limelightVision; }
+    public LimelightVision.AprilTagReading getLatestVisionReading() { return latestVisionReading; }
+    public double getTurretTurnAngleDeg() { return aimErrorDeg; }
+    public double getHiveAngleRelRobotDeg() { return hiveAngleRelRobotDeg; }
+
     public String getAlliance() { return alliance; }
     public FieldHalf getActiveFieldHalf() { return activeFieldHalf; }
-    public int getPipelineIndex() { return pipelineIndex; }
-    public int getActiveLimelightPipeline() { return activeLimelightPipeline; }
-    public boolean isLimelightConnected() { return limelightConnected; }
+    public int getPipelineIndex() { return limelightVision.getPipelineIndex(); }
+    public int getActiveLimelightPipeline() { return limelightVision.getActiveLimelightPipeline(); }
+    public boolean isLimelightConnected() { return limelightVision.isConnected(); }
     public boolean isEncoderConnected() { return encoderConnected; }
     public double getTurretAngleDeg() { return turretAngleDeg; }
     public double getTargetTurretAngleDeg() { return targetTurretAngleDeg; }
     public double getRawEncoderDeg() { return rawEncoderDeg; }
     public double getRawEncoderVoltage() { return rawEncoderVoltage; }
-    public boolean isResultValid() { return resultValid; }
-    public boolean isTargetVisible() { return targetVisible; }
-    public int getLockedTagId() { return lockedTagId; }
-    public List<Integer> getVisibleTagIds() { return Collections.unmodifiableList(visibleTagIds); }
-    public double getRawTxDeg() { return rawTxDeg; }
-    public double getRawBearingDeg() { return rawBearingDeg; }
-    public double getFilteredBearingDeg() { return filteredBearingDeg; }
-    public double getTagRightIn() { return tagRightIn; }
-    public double getTagForwardIn() { return tagForwardIn; }
-    public double getRobotRelTagXIn() { return robotRelTagXIn; }
-    public double getRobotRelTagZIn() { return robotRelTagZIn; }
-    public double getRobotRelTagYawDeg() { return robotRelTagYawDeg; }
-    public double getTargetArea() { return targetArea; }
+    public boolean isResultValid() { return latestVisionReading.resultValid; }
+    public boolean isTargetVisible() { return latestVisionReading.targetVisible; }
+    public int getLockedTagId() { return latestVisionReading.tagId; }
+    public List<Integer> getVisibleTagIds() { return latestVisionReading.visibleTagIds; }
+    public double getRawTxDeg() { return latestVisionReading.rawTxDeg; }
+    public double getRawBearingDeg() { return latestVisionReading.rawBearingDeg; }
+    public double getFilteredBearingDeg() { return latestVisionReading.filteredBearingDeg; }
+    public double getTagRightIn() { return latestVisionReading.tagRightIn; }
+    public double getTagForwardIn() { return latestVisionReading.tagForwardIn; }
+    public double getRobotRelTagXIn() { return latestVisionReading.camRelTagXIn; }
+    public double getRobotRelTagZIn() { return latestVisionReading.camRelTagZIn; }
+    public double getRobotRelTagYawDeg() { return latestVisionReading.camRelTagYawDeg; }
+    public double getTargetArea() { return latestVisionReading.targetArea; }
     public double getAimErrorDeg() { return aimErrorDeg; }
-    public double getDistanceInches() { return distanceInches; }
+    public double getDistanceInches() { return latestVisionReading.distanceInches; }
     public double getCommandedTurretPower() { return commandedTurretPower; }
     public int getComputedTargetRpm() { return computedTargetRpm; }
     public boolean isLockedOnTarget() { return lockedOnTarget; }
@@ -868,33 +701,22 @@ public class TurretTracker {
         if (telemetry == null) return;
 
         telemetry.addLine("=== APRILTAG TURRET TRACKER ===");
-        telemetry.addData("Status", "%s (LL: %s | %.0f FPS | %.1f ms)",
+        telemetry.addData("Tracker Status", "%s | Side=%s | AutoHalf=%s | RobotX=%s",
                 trackingStatus,
-                limelightConnected ? "OK" : "NOT FOUND",
-                limelightFps, limelightLatencyMs);
-        telemetry.addData("Field Half", "%s | AutoHalf=%s | RobotX=%s | Pipe=%d (LL=%d %s)",
                 activeFieldHalf,
                 autoFieldHalfSwitchEnabled ? "ON" : "OFF",
-                Double.isNaN(lastRobotXInches) ? "--" : String.format(Locale.US, "%.1f\"", lastRobotXInches),
-                pipelineIndex, activeLimelightPipeline, activePipelineType);
-        telemetry.addData("AprilTag", "Visible=%s | ID=%d | All=%s",
-                targetVisible ? "YES" : "NO",
-                lockedTagId,
-                visibleTagIds.isEmpty() ? "NONE" : visibleTagIds.toString());
-        telemetry.addData("Tag Rel Cam", String.format(Locale.US,
-                "X=%.1f\" Z=%.1f\" | bearing=%.2f° (filt %.2f°) | tx=%.2f°",
-                tagRightIn, tagForwardIn, rawBearingDeg, filteredBearingDeg, rawTxDeg));
-        telemetry.addData("Cam Rel Tag", String.format(Locale.US,
-                "X=%.1f\" Z=%.1f\" | yaw=%.1f°",
-                robotRelTagXIn, robotRelTagZIn, robotRelTagYawDeg));
+                Double.isNaN(lastRobotXInches) ? "--" : String.format(Locale.US, "%.1f\"", lastRobotXInches));
+        limelightVision.addTelemetry(telemetry);
         telemetry.addData("Melon Encoder", encoderConnected
                 ? String.format(Locale.US, "angle=%.1f° / ±%.0f° (raw=%.1f° %.2fV)%s",
                         turretAngleDeg, turretLimitDeg, rawEncoderDeg, rawEncoderVoltage,
                         returningToZero ? " [ZEROING]" : "")
                 : "NOT CONNECTED");
         telemetry.addData("Turret Aim", String.format(Locale.US,
-                "err=%.2f° | offset=%.2f° | pwr=%.3f | inv=%s | %s",
-                aimErrorDeg, staticOffsetDeg, commandedTurretPower,
+                "turn=%.2f° | hiveRelRobot=%s | offset=%.2f° | pwr=%.3f | inv=%s | %s",
+                aimErrorDeg,
+                LimelightVision.formatAngleDeg(hiveAngleRelRobotDeg),
+                limelightVision.getStaticOffsetDeg(), commandedTurretPower,
                 invertTurretDirection ? "YES" : "NO",
                 lockedOnTarget ? "LOCKED" : "MOVING"));
 
@@ -902,6 +724,6 @@ public class TurretTracker {
         double actualVel = (shooter != null) ? shooter.getVelocity() : 0.0;
         telemetry.addData("Distance & RPM", String.format(Locale.US,
                 "dist=%.1f in | target=%d RPM (%+d) | actual=%.1f",
-                distanceInches, computedTargetRpm, rpmDelta, actualVel));
+                latestVisionReading.distanceInches, computedTargetRpm, rpmDelta, actualVel));
     }
 }

@@ -9,10 +9,10 @@ import org.firstinspires.ftc.robotcore.external.Telemetry;
 
 public class Robot {
 
-    public static final int BLUE_TARGET_TAG_ID = 20;
-    public static final int PIPELINE_ID_BLUE = 3;
-    public static final int RED_TARGET_TAG_ID = 24;
-    public static final int PIPELINE_ID_RED = 2;
+    public static final int BLUE_TARGET_TAG_ID = 3;
+    public static final int PIPELINE_ID_BLUE = 2;
+    public static final int RED_TARGET_TAG_ID = 4;
+    public static final int PIPELINE_ID_RED = 0;
 
     public static final int RED_GOAL_X = 144;
     public static final int RED_GOAL_Y = 144;
