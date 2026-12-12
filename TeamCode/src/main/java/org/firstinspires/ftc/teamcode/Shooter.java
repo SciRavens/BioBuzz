@@ -17,7 +17,7 @@ public class Shooter {
     public static final double VELOCITY_F = 12.6;
 
     // Every teleop shooting velocity uses this value
-    public static final int TELEOP_RPM = 1525;
+    public static final int TELEOP_RPM = 1450;
 
     public final int shooterCloseRPM = TELEOP_RPM;
     public final int shooterFarRPM = TELEOP_RPM;

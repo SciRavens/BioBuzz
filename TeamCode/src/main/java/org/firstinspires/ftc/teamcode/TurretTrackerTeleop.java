@@ -16,8 +16,10 @@ import org.firstinspires.ftc.teamcode.pedro.Constants;
  * absolute analog bore encoder on the turret (encoder gear : turret gear = 1 : 2.75).
  *
  * Turret angle convention: 0 = pointing straight out the front of the robot, counter-clockwise
- * positive (same as Pedro heading). The turret must be pointing forward when the OpMode is
- * initialized (or press Gamepad 1 Back while it is) - that sets the 0 reference.
+ * positive (same as Pedro heading). 0 is the absolute encoder angle returned by
+ * Turret.getCenterEncoderDegrees() (250 deg), so the turret can start at any angle: during init it
+ * is driven to center automatically (within +/-65 deg of center, the range one encoder turn covers).
+ * Gamepad 1 Back re-zeroes at the turret's current position.
  * The turret is never driven past +/- TURRET_LIMIT_DEG, so it can't make a full rotation and
  * wind up its cables. If the goal is behind that limit the turret parks at the limit.
  *
@@ -96,13 +98,26 @@ public class TurretTrackerTeleop extends OpMode {
         turretEncoder = hardwareMap.get(AnalogInput.class, ENCODER_NAME);
         lastEncoderDeg = readEncoderDegrees();
         unwrappedEncoderDeg = lastEncoderDeg;
-        zeroEncoderDeg = unwrappedEncoderDeg;
+        // Encoder angle relative to the center, so turretDeg is correct from the start
+        zeroEncoderDeg = unwrappedEncoderDeg - normalizeDegrees(lastEncoderDeg - Turret.getCenterEncoderDegrees());
+        updateTurretAngle();
 
         selectGoal("Red 1", "RED", RED_1);
 
         telemetry.addLine("TurretTrackerTeleop Initialized");
-        telemetry.addLine("Point the turret straight forward now (Gamepad 1 Back re-zeroes)");
+        telemetry.addLine("Turret will center itself during init (Gamepad 1 Back re-zeroes)");
         telemetry.addData("Goal", goalName);
+        telemetry.update();
+    }
+
+    @Override
+    public void init_loop() {
+        // Drive the turret to center, wherever it was when the OpMode was initialized
+        updateTurretAngle();
+        targetTurretDeg = 0;
+        driveTurretToTarget();
+
+        telemetry.addData("Turret Angle", "%.1f° (centering)", turretDeg);
         telemetry.update();
     }
 
@@ -232,7 +247,11 @@ public class TurretTrackerTeleop extends OpMode {
         double fieldAngle = Math.toDegrees(Math.atan2(goalY - pose.y(), goalX - pose.x()));
         double wanted = normalizeDegrees(fieldAngle - Math.toDegrees(pose.heading()));
         targetTurretDeg = Math.max(-TURRET_LIMIT_DEG, Math.min(TURRET_LIMIT_DEG, wanted));
+        driveTurretToTarget();
+    }
 
+    /** Drives the turret toward targetTurretDeg. */
+    private void driveTurretToTarget() {
         double error = targetTurretDeg - turretDeg; // + = needs to go counter-clockwise
         if (Math.abs(error) <= TURRET_DEADBAND_DEG) {
             robot.turret.stop();
