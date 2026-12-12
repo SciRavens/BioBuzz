@@ -45,6 +45,7 @@ public class HiveStatusChecker {
         lastStatus = HiveStatus.CHECKING;
     }
 
+
     /**
      * Feeds one Limelight observation sample and returns the resulting hive status.
      *
