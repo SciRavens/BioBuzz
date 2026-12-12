@@ -5,124 +5,204 @@ import com.pedropathing.math.Pose;
 import com.pedropathing.utils.Timer;
 import com.qualcomm.robotcore.eventloop.opmode.OpMode;
 import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
-import com.qualcomm.robotcore.hardware.AnalogInput;
 import com.qualcomm.robotcore.hardware.Servo;
 import org.firstinspires.ftc.teamcode.pedro.Constants;
 
 /**
- * RobotTeleop plus an automatic turret tracker.
+ * Full-driving Competition TeleOp powered by the AprilTag-relative {@link TurretTracker}
+ * with integrated MelonBotics absolute encoder and automatic field-half pipeline switching.
  *
- * The turret is continuously aimed at the selected goal using the robot pose from Pedro and the
- * absolute analog bore encoder on the turret (encoder gear : turret gear = 1 : 2.75).
+ * <p>Gamepad 1 (Driver + Limelight &amp; Turret Controls):
+ * <ul>
+ *   <li><b>Left Stick / Right Stick X / RT</b>: Mecanum drive (RT = 25% slow mode)</li>
+ *   <li><b>A</b>: Toggle Auto Field-Half Pipeline Switching ON / OFF (starts ON; X &lt; 72" = RED, X &gt;= 72" = BLUE)</li>
+ *   <li><b>B</b>: Reset turret direction to 0° straight forward via MelonBotics absolute encoder</li>
+ *   <li><b>X</b>: Force RED-side AprilTag pipeline (Pipe 2; pauses auto-half switching)</li>
+ *   <li><b>Y</b>: Force BLUE-side AprilTag pipeline (Pipe 3; pauses auto-half switching)</li>
+ *   <li><b>Left Bumper</b>: Toggle Limelight Auto Turret Tracking ON / OFF (starts ON)</li>
+ *   <li><b>Right Bumper</b>: Toggle Distance-Adjusted Flywheel RPM ON / OFF (starts OFF)</li>
+ *   <li><b>D-Pad Left / Right</b>: Live-tune {@code staticOffsetDeg} (-0.5° / +0.5°)</li>
+ *   <li><b>Left Stick Button (L3)</b>: Toggle turret tracking direction invert</li>
+ *   <li><b>Back</b>: Calibrate current turret position as 0° on the MelonBotics encoder</li>
+ * </ul>
  *
- * Turret angle convention: 0 = pointing straight out the front of the robot, counter-clockwise
- * positive (same as Pedro heading). The turret must be pointing forward when the OpMode is
- * initialized (or press Gamepad 1 Back while it is) - that sets the 0 reference.
- * The turret is never driven past +/- TURRET_LIMIT_DEG, so it can't make a full rotation and
- * wind up its cables. If the goal is behind that limit the turret parks at the limit.
- *
- * Gamepad 1: drive (sticks), RT = slow mode, plus goal selection:
- *   A : Red 1  (57, 118) heading 180
- *   B : Blue 1 (84, 51)  heading 180
- *   X : Red 2  (57, 92)  heading 0
- *   Y : Blue 2 (85, 87)  heading 0
- *   Back : re-zero the turret angle at its current position
- * Gamepad 2: same as RobotTeleop, except A shoots at 1450 RPM and B at 1475 RPM; X and Y are unused (D-pad Left/Right still rotates the turret by hand and
- * overrides tracking while held).
+ * <p>Gamepad 2 (Operator):
+ * <ul>
+ *   <li><b>D-Pad Left / Right</b>: Manual turret CW / CCW override (overrides auto-tracking &amp; return-to-zero)</li>
+ *   <li><b>D-Pad Up / Down</b>: Flower arm UP / DOWN</li>
+ *   <li><b>A / B</b>: Fixed shooter presets (1450 / 1475 RPM; disables auto-RPM)</li>
+ *   <li><b>X</b>: Toggle Distance-Adjusted Flywheel RPM ON / OFF</li>
+ *   <li><b>Y</b>: Toggle Limelight Auto Turret Tracking ON / OFF</li>
+ *   <li><b>Start</b>: Reset turret direction to 0° straight forward via MelonBotics encoder</li>
+ *   <li><b>Left Bumper</b>: Stop shooter (also disables auto-RPM)</li>
+ *   <li><b>Right Bumper</b>: Open gate &amp; feed/shoot artifacts</li>
+ *   <li><b>Right Trigger / Left Trigger</b>: Intake forward / reverse</li>
+ *   <li><b>Back</b>: Clear cargo queue</li>
+ * </ul>
+ * </p>
  */
 @TeleOp(name = "TurretTrackerTeleop", group = "Competition")
 public class TurretTrackerTeleop extends OpMode {
 
-    // ------------------ START POSE / GOALS ------------------
-    private static final double START_X = 56;
-    private static final double START_Y = 8;
-    private static final double START_HEADING_DEG = 90; // robot faces +y (toward the goals) at start - adjust if needed
-
-    private static final double[] RED_1 = {57, 118, 180};
-    private static final double[] BLUE_1 = {84, 51, 180};
-    private static final double[] RED_2 = {57, 92, 0};
-    private static final double[] BLUE_2 = {85, 87, 0};
-
-    // ------------------ TURRET ENCODER ------------------
-    private static final String ENCODER_NAME = "turretEncoder"; // analog port name in the robot configuration
-    private static final double ENCODER_PER_TURRET = 2.75;      // encoder turns per turret turn
-    // +1 if the encoder angle increases when the turret turns counter-clockwise, -1 if not.
-    // Check with "Turret Encoder Test": hold D-pad Left (clockwise) - the angle should go negative.
-    private static final double ENCODER_DIRECTION = 1.0;
-
-    // ------------------ TURRET CONTROL ------------------
-    private static final double TURRET_LIMIT_DEG = 170; // never go past +/- this (less than one rotation)
-    private static final double TURRET_KP = 0.02;       // power per degree of error - tune
-    private static final double TURRET_MAX_POWER = 0.6;
-    private static final double TURRET_DEADBAND_DEG = 1.0;
-    // Turret motor +power turns the turret clockwise (see Turret.turnClockwise()).
-    private static final double MOTOR_DIRECTION = -1.0; // power sign for a counter-clockwise error
+    // ------------------ LIVE TUNING STEPS ------------------
+    private static final double STATIC_OFFSET_STEP_DEG = 0.5;
 
     // ------------------ DRIVE / MISC ------------------
     private static final double DEAD_ZONE = 0.1;
-    private static final double FLOWER_UP_POSITION = 0;
-    private static final double FLOWER_DOWN_POSITION = 0.35;
+    private static final double FLOWER_UP_POSITION = 0.1;
+    private static final double FLOWER_DOWN_POSITION = 0.58;
 
     private Timer shootIntervalTimer;
     private Follower follower;
     private Robot robot;
+    private TurretTracker tracker;
     private Servo flowerServo;
-    private AnalogInput turretEncoder;
 
-    // Goal
-    private String goalName = "Red 1";
-    private double goalX = RED_1[0];
-    private double goalY = RED_1[1];
-    private double goalHeadingDeg = RED_1[2];
+    // Limelight tracking starts ON; flywheel auto-RPM starts OFF for safety.
+    private boolean autoTrackEnabled = true;
+    private boolean autoFlywheelEnabled = false;
 
-    // Turret encoder tracking
-    private double lastEncoderDeg;
-    private double unwrappedEncoderDeg;
-    private double zeroEncoderDeg;
-    private double turretDeg = 0;
-    private double targetTurretDeg = 0;
+    // Rising-edge button latches
+    private boolean prevGp1A = false;
+    private boolean prevGp1B = false;
+    private boolean prevGp1X = false;
+    private boolean prevGp1Y = false;
+    private boolean prevGp1Back = false;
+    private boolean prevGp1Lb = false;
+    private boolean prevGp1Rb = false;
+    private boolean prevGp1DpadLeft = false;
+    private boolean prevGp1DpadRight = false;
+    private boolean prevGp1L3 = false;
+    private boolean prevGp2X = false;
+    private boolean prevGp2Y = false;
+    private boolean prevGp2Start = false;
 
     @Override
     public void init() {
+        telemetry.setMsTransmissionInterval(20);
         shootIntervalTimer = new Timer();
 
+        // Optional alliance preselection during init
+        if (gamepad1.y) {
+            Robot.updateAlliance("BLUE");
+        } else if (gamepad1.x) {
+            Robot.updateAlliance("RED");
+        }
+
         follower = Constants.create(hardwareMap);
-        follower.setPose(new Pose(START_X, START_Y, Math.toRadians(START_HEADING_DEG)));
+        // Seed field pose from Auto if available; otherwise place on the selected alliance's half
+        if (Robot.lastKnownPose != null) {
+            follower.setPose(Robot.lastKnownPose);
+        } else if ("BLUE".equalsIgnoreCase(Robot.currentAlliance)) {
+            follower.setPose(new Pose(108.0, 72.0, Math.PI));
+        } else {
+            follower.setPose(new Pose(36.0, 72.0, 0.0));
+        }
 
         robot = new Robot(hardwareMap, telemetry);
-        flowerServo = hardwareMap.get(Servo.class, "flowerServo");
-        flowerServo.setPosition(FLOWER_UP_POSITION);
+        tracker = new TurretTracker(robot);
+        tracker.setAlliance(Robot.currentAlliance);
+        tracker.setAutoFieldHalfSwitchEnabled(true);
+        tracker.start();
 
-        turretEncoder = hardwareMap.get(AnalogInput.class, ENCODER_NAME);
-        lastEncoderDeg = readEncoderDegrees();
-        unwrappedEncoderDeg = lastEncoderDeg;
-        zeroEncoderDeg = unwrappedEncoderDeg;
+        try {
+            flowerServo = hardwareMap.get(Servo.class, "flowerServo");
+            flowerServo.setPosition(FLOWER_UP_POSITION);
+        } catch (Exception e) {
+            flowerServo = null;
+        }
 
-        selectGoal("Red 1", "RED", RED_1);
-
-        telemetry.addLine("TurretTrackerTeleop Initialized");
-        telemetry.addLine("Point the turret straight forward now (Gamepad 1 Back re-zeroes)");
-        telemetry.addData("Goal", goalName);
+        telemetry.addLine("TurretTrackerTeleop Initialized (AprilTag + MelonBotics Encoder + Auto Field-Half)");
+        telemetry.addData("Start Side / Pipe", "%s (Pipe %d) | AutoHalf=ON",
+                tracker.getActiveFieldHalf(), tracker.getPipelineIndex());
+        telemetry.addData("Melon Encoder", tracker.isEncoderConnected() ? "CONNECTED" : "NOT FOUND");
+        telemetry.addLine("GP1 A=AutoHalf | B=ZeroTurret | Back=CalZero | X=RED | Y=BLUE | LB=Track | RB=AutoRPM");
         telemetry.update();
     }
 
     @Override
     public void start() {
         shootIntervalTimer.reset();
+        robot.cargoTracker.resetPowerMonitor();
+        tracker.resetControllerState();
+        tracker.setAutoFieldHalfSwitchEnabled(true);
     }
 
     @Override
     public void loop() {
-        // ------------------ GOAL SELECTION (GAMEPAD 1) ------------------
-        if (gamepad1.a) {
-            selectGoal("Red 1", "RED", RED_1);
-        } else if (gamepad1.b) {
-            selectGoal("Blue 1", "BLUE", BLUE_1);
-        } else if (gamepad1.x) {
-            selectGoal("Red 2", "RED", RED_2);
-        } else if (gamepad1.y) {
-            selectGoal("Blue 2", "BLUE", BLUE_2);
+        // ------------------ FIELD-HALF / PIPELINE CONTROLS (GAMEPAD 1) ------------------
+        if (gamepad1.a && !prevGp1A) {
+            tracker.toggleAutoFieldHalfSwitch();
         }
+        prevGp1A = gamepad1.a;
+
+        if (gamepad1.x && !prevGp1X) {
+            Robot.updateAlliance("RED");
+            tracker.setAutoFieldHalfSwitchEnabled(false);
+            tracker.setFieldHalf(TurretTracker.FieldHalf.RED_SIDE);
+            tracker.resetControllerState();
+        }
+        prevGp1X = gamepad1.x;
+
+        if (gamepad1.y && !prevGp1Y) {
+            Robot.updateAlliance("BLUE");
+            tracker.setAutoFieldHalfSwitchEnabled(false);
+            tracker.setFieldHalf(TurretTracker.FieldHalf.BLUE_SIDE);
+            tracker.resetControllerState();
+        }
+        prevGp1Y = gamepad1.y;
+
+        // ------------------ MELONBOTICS ENCODER ZERO / RETURN-TO-ZERO ------------------
+        if (gamepad1.back && !prevGp1Back) {
+            tracker.zeroTurretEncoder();
+        }
+        prevGp1Back = gamepad1.back;
+
+        boolean requestZero = (gamepad1.b && !prevGp1B) || (gamepad2.start && !prevGp2Start);
+        prevGp1B = gamepad1.b;
+        prevGp2Start = gamepad2.start;
+        if (requestZero) {
+            tracker.requestReturnToZero();
+        }
+
+        // ------------------ LIMELIGHT TRACKING & TUNING TOGGLES ------------------
+        boolean toggleTrack = (gamepad1.left_bumper && !prevGp1Lb) || (gamepad2.y && !prevGp2Y);
+        prevGp1Lb = gamepad1.left_bumper;
+        prevGp2Y = gamepad2.y;
+        if (toggleTrack) {
+            autoTrackEnabled = !autoTrackEnabled;
+            if (!autoTrackEnabled) {
+                tracker.cancelReturnToZero();
+                robot.turret.stop();
+                tracker.resetControllerState();
+            }
+        }
+
+        boolean toggleFlywheel = (gamepad1.right_bumper && !prevGp1Rb) || (gamepad2.x && !prevGp2X);
+        prevGp1Rb = gamepad1.right_bumper;
+        prevGp2X = gamepad2.x;
+        if (toggleFlywheel) {
+            autoFlywheelEnabled = !autoFlywheelEnabled;
+            if (!autoFlywheelEnabled) {
+                robot.shooter.stopShoot();
+            }
+        }
+
+        if (gamepad1.dpad_left && !prevGp1DpadLeft) {
+            tracker.adjustStaticOffsetDeg(-STATIC_OFFSET_STEP_DEG);
+        }
+        prevGp1DpadLeft = gamepad1.dpad_left;
+
+        if (gamepad1.dpad_right && !prevGp1DpadRight) {
+            tracker.adjustStaticOffsetDeg(STATIC_OFFSET_STEP_DEG);
+        }
+        prevGp1DpadRight = gamepad1.dpad_right;
+
+        if (gamepad1.left_stick_button && !prevGp1L3) {
+            tracker.toggleInvertTurretDirection();
+            tracker.resetControllerState();
+        }
+        prevGp1L3 = gamepad1.left_stick_button;
 
         // ------------------ DRIVETRAIN ------------------
         double xInput = Math.abs(gamepad1.left_stick_x) > DEAD_ZONE ? -gamepad1.left_stick_x : 0;
@@ -134,30 +214,19 @@ public class TurretTrackerTeleop extends OpMode {
         follower.update();
 
         Pose currentPose = follower.pose();
-        double distanceToGoal = Math.hypot(goalX - currentPose.x(), goalY - currentPose.y());
+        Robot.lastKnownPose = currentPose;
 
-        // ------------------ TURRET TRACKING ------------------
-        updateTurretAngle();
-        if (gamepad1.back) {
-            zeroEncoderDeg = unwrappedEncoderDeg;
-            turretDeg = 0;
+        // ------------------ LIMELIGHT TURRET TRACKER + MANUAL OVERRIDE ------------------
+        double manualTurretPower = 0.0;
+        if (gamepad2.dpad_left && !gamepad2.dpad_right) {
+            manualTurretPower = Turret.DEFAULT_TURRET_POWER;   // clockwise
+        } else if (gamepad2.dpad_right && !gamepad2.dpad_left) {
+            manualTurretPower = -Turret.DEFAULT_TURRET_POWER;  // counter-clockwise
         }
 
-        boolean manualTurret = gamepad2.dpad_left != gamepad2.dpad_right;
-        if (manualTurret) {
-            // Manual override (Gamepad 2), but still never past the limits
-            if (gamepad2.dpad_left && turretDeg > -TURRET_LIMIT_DEG) {
-                robot.turret.turnClockwise();
-            } else if (gamepad2.dpad_right && turretDeg < TURRET_LIMIT_DEG) {
-                robot.turret.turnCounterClockwise();
-            } else {
-                robot.turret.stop();
-            }
-        } else {
-            trackGoal(currentPose);
-        }
+        tracker.update(autoTrackEnabled, autoFlywheelEnabled, manualTurretPower, currentPose.x());
 
-        // ------------------ VOLTAGE CARGO TRACKER ------------------
+        // ------------------ VOLTAGE CARGO TRACKER & POWER DRAIN MONITOR ------------------
         double drivetrainMagnitude = (Math.abs(xInput) + Math.abs(yInput) + Math.abs(turnInput)) * powerScale;
         robot.cargoTracker.update(drivetrainMagnitude);
 
@@ -171,18 +240,23 @@ public class TurretTrackerTeleop extends OpMode {
         }
 
         // ------------------ FLOWER ARM ------------------
-        if (gamepad2.dpad_up) {
-            flowerServo.setPosition(FLOWER_UP_POSITION);
-        } else if (gamepad2.dpad_down) {
-            flowerServo.setPosition(FLOWER_DOWN_POSITION);
+        if (flowerServo != null) {
+            if (gamepad2.dpad_up) {
+                flowerServo.setPosition(FLOWER_UP_POSITION);
+            } else if (gamepad2.dpad_down) {
+                flowerServo.setPosition(FLOWER_DOWN_POSITION);
+            }
         }
 
-        // ------------------ SHOOTER CONTROLS ------------------
+        // ------------------ SHOOTER MANUAL PRESETS (OVERRIDE AUTO-RPM) ------------------
         if (gamepad2.a) {
+            autoFlywheelEnabled = false;
             robot.shooter.setRPM(1450);
         } else if (gamepad2.b) {
+            autoFlywheelEnabled = false;
             robot.shooter.setRPM(1475);
         } else if (gamepad2.left_bumper) {
+            autoFlywheelEnabled = false;
             robot.shooter.stopShoot();
         }
 
@@ -212,73 +286,35 @@ public class TurretTrackerTeleop extends OpMode {
 
         // ------------------ TELEMETRY ------------------
         robot.shooter.shooterLightUpdate();
+        telemetry.addData("Mode", "Side=%s | AutoHalf=%s | AutoTrack=%s | AutoRPM=%s",
+                tracker.getActiveFieldHalf(),
+                tracker.isAutoFieldHalfSwitchEnabled() ? "ON" : "OFF",
+                autoTrackEnabled ? "ON" : "OFF",
+                autoFlywheelEnabled ? "ON" : "OFF");
+        telemetry.addData("Robot Pose", "(%.1f, %.1f) @ %.1f°",
+                currentPose.x(), currentPose.y(), Math.toDegrees(currentPose.heading()));
+        tracker.addTelemetry(telemetry);
         robot.cargoTracker.addTelemetry(telemetry);
-        telemetry.addData("Goal", "%s (%.0f, %.0f) heading %.0f°", goalName, goalX, goalY, goalHeadingDeg);
-        telemetry.addData("Goal Distance", "%.1f in", distanceToGoal);
-        telemetry.addData("Pose", "(%.1f, %.1f) @ %.1f°", currentPose.x(), currentPose.y(), Math.toDegrees(currentPose.heading()));
-        telemetry.addData("Turret", "%s", manualTurret ? "MANUAL" : "TRACKING");
-        telemetry.addData("Turret Angle / Target", "%.1f° / %.1f°", turretDeg, targetTurretDeg);
-        telemetry.addData("Turret Power", "%.2f", robot.turret.getPower());
-        telemetry.addData("Shooter Target RPM", robot.shooter.getCurrentRPM());
-        telemetry.addData("Shooter Current RPM", "%.1f", robot.shooter.shooterMotor.getVelocity());
-        telemetry.addData("Flower Arm", "%.2f", flowerServo.getPosition());
+        telemetry.addData("Shooter RPM", "target=%d | actual=%.1f",
+                robot.shooter.getCurrentRPM(), robot.shooter.getVelocity());
+        if (flowerServo != null) {
+            telemetry.addData("Flower Arm", "%.2f", flowerServo.getPosition());
+        }
         telemetry.addData("Gate", "%s (%.2f)", robot.gate.isOpen() ? "OPEN" : "CLOSED", robot.gate.getPosition());
         telemetry.update();
     }
 
-    /** Aims the turret at the goal, staying inside +/- TURRET_LIMIT_DEG. */
-    private void trackGoal(Pose pose) {
-        // Field angle to the goal, then make it relative to the robot's heading
-        double fieldAngle = Math.toDegrees(Math.atan2(goalY - pose.y(), goalX - pose.x()));
-        double wanted = normalizeDegrees(fieldAngle - Math.toDegrees(pose.heading()));
-        targetTurretDeg = Math.max(-TURRET_LIMIT_DEG, Math.min(TURRET_LIMIT_DEG, wanted));
-
-        double error = targetTurretDeg - turretDeg; // + = needs to go counter-clockwise
-        if (Math.abs(error) <= TURRET_DEADBAND_DEG) {
-            robot.turret.stop();
-            return;
-        }
-        double power = Math.max(-TURRET_MAX_POWER, Math.min(TURRET_MAX_POWER, TURRET_KP * error));
-        robot.turret.turn(MOTOR_DIRECTION * power);
-    }
-
-    /** Updates turretDeg from the absolute encoder, unwrapping across its 0/360 wrap. */
-    private void updateTurretAngle() {
-        double encoderDeg = readEncoderDegrees();
-        double delta = encoderDeg - lastEncoderDeg;
-        if (delta > 180) delta -= 360;
-        if (delta < -180) delta += 360;
-        unwrappedEncoderDeg += delta;
-        lastEncoderDeg = encoderDeg;
-        turretDeg = ENCODER_DIRECTION * (unwrappedEncoderDeg - zeroEncoderDeg) / ENCODER_PER_TURRET;
-    }
-
-    private double readEncoderDegrees() {
-        return turretEncoder.getVoltage() / turretEncoder.getMaxVoltage() * 360.0;
-    }
-
-    private void selectGoal(String name, String alliance, double[] goal) {
-        goalName = name;
-        goalX = goal[0];
-        goalY = goal[1];
-        goalHeadingDeg = goal[2];
-        Robot.updateAlliance(alliance);
-        Robot.current_goal_x = (int) Math.round(goalX);
-        Robot.current_goal_y = (int) Math.round(goalY);
-    }
-
-    private static double normalizeDegrees(double degrees) {
-        while (degrees > 180) degrees -= 360;
-        while (degrees <= -180) degrees += 360;
-        return degrees;
-    }
-
     @Override
     public void stop() {
-        robot.shooter.stopShoot();
-        robot.intake.stopIntake();
-        robot.turret.stop();
-        robot.cargoTracker.clear();
-        robot.gate.close();
+        if (tracker != null) {
+            tracker.stop();
+        }
+        if (robot != null) {
+            robot.shooter.stopShoot();
+            robot.intake.stopIntake();
+            robot.turret.stop();
+            robot.cargoTracker.clear();
+            robot.gate.close();
+        }
     }
 }

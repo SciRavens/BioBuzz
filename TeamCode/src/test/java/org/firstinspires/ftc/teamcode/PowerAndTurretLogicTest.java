@@ -85,39 +85,126 @@ public class PowerAndTurretLogicTest {
     // ═══════════════════════════════════════════════════════════════
 
     @Test
-    public void testVisionCenterFieldProjection() {
-        // Facing +X (0 deg) from (10, 20) at distance 50 in -> (60, 20)
-        double[] east = TurretTracker.computeVisionCenterField(10.0, 20.0, 0.0, 50.0);
-        assertEquals(60.0, east[0], 1e-6);
-        assertEquals(20.0, east[1], 1e-6);
+    public void testSoftLimitProtection() {
+        // At -170 deg, positive power (clockwise, further negative) is blocked; negative power allowed
+        assertEquals(0.0, TurretTracker.applySoftLimit(0.4, -170.0, 170.0), 1e-6);
+        assertEquals(-0.4, TurretTracker.applySoftLimit(-0.4, -170.0, 170.0), 1e-6);
 
-        // Facing +Y (90 deg) from (10, 20) at distance 50 in -> (10, 70)
-        double[] north = TurretTracker.computeVisionCenterField(10.0, 20.0, 90.0, 50.0);
-        assertEquals(10.0, north[0], 1e-6);
-        assertEquals(70.0, north[1], 1e-6);
+        // At +170 deg, negative power (CCW, further positive) is blocked; positive power allowed
+        assertEquals(0.0, TurretTracker.applySoftLimit(-0.4, 170.0, 170.0), 1e-6);
+        assertEquals(0.4, TurretTracker.applySoftLimit(0.4, 170.0, 170.0), 1e-6);
 
-        // Facing -X (180 deg) from (10, 20) at distance 50 in -> (-40, 20)
-        double[] west = TurretTracker.computeVisionCenterField(10.0, 20.0, 180.0, 50.0);
-        assertEquals(-40.0, west[0], 1e-6);
-        assertEquals(20.0, west[1], 1e-6);
-
-        // Facing 45 deg from (0, 0) at distance 100 in -> (70.7107, 70.7107)
-        double[] diag = TurretTracker.computeVisionCenterField(0.0, 0.0, 45.0, 100.0);
-        assertEquals(100.0 * Math.sqrt(0.5), diag[0], 1e-4);
-        assertEquals(100.0 * Math.sqrt(0.5), diag[1], 1e-4);
+        // NaN angle (no encoder attached) passes power through unchanged
+        assertEquals(0.4, TurretTracker.applySoftLimit(0.4, Double.NaN, 170.0), 1e-6);
     }
 
     @Test
-    public void testAngleDependentOffsetAndAimError() {
-        double totalOffset = TurretTracker.computeTotalOffsetDeg(2.0, 0.10, 30.0);
-        assertEquals(5.0, totalOffset, 1e-6);
+    public void testMelonBoticsEncoderUnwrapAndTurretAngle() {
+        // 1.65 V out of 3.3 V -> 180 deg
+        assertEquals(180.0, TurretTracker.computeEncoderDegreesFromVoltage(1.65, 3.3), 1e-6);
+        assertEquals(0.0, TurretTracker.computeEncoderDegreesFromVoltage(0.0, 3.3), 1e-6);
+        assertEquals(360.0, TurretTracker.computeEncoderDegreesFromVoltage(3.3, 3.3), 1e-6);
 
-        double aimErr = TurretTracker.computeAimErrorDeg(12.0, 2.0, 0.10, 30.0);
-        assertEquals(7.0, aimErr, 1e-6);
+        // Wraparound across 355° -> 5° is +10°, and 5° -> 355° is -10°
+        assertEquals(10.0, TurretTracker.unwrapEncoderDeltaDeg(5.0, 355.0), 1e-6);
+        assertEquals(-10.0, TurretTracker.unwrapEncoderDeltaDeg(355.0, 5.0), 1e-6);
 
-        // Negative viewing angle reverses the angle-dependent component
-        double negOffset = TurretTracker.computeTotalOffsetDeg(0.0, 0.10, -20.0);
-        assertEquals(-2.0, negOffset, 1e-6);
+        // 275 deg of encoder travel at 2.75:1 gear ratio = 100 deg of turret travel
+        assertEquals(100.0, TurretTracker.computeTurretAngleDeg(375.0, 100.0, 1.0, 2.75), 1e-6);
+        assertEquals(-100.0, TurretTracker.computeTurretAngleDeg(375.0, 100.0, -1.0, 2.75), 1e-6);
+    }
+
+    @Test
+    public void testAprilTagRelativeBearingAndAimError() {
+        // Tag 1m right, 1m forward -> +45 deg bearing
+        assertEquals(45.0, TurretTracker.computeBearingFromCameraSpace(1.0, 1.0, 0.0), 1e-6);
+
+        // Tag 1m left, 1m forward -> -45 deg bearing
+        assertEquals(-45.0, TurretTracker.computeBearingFromCameraSpace(-1.0, 1.0, 0.0), 1e-6);
+
+        // Tag dead ahead -> 0 deg
+        assertEquals(0.0, TurretTracker.computeBearingFromCameraSpace(0.0, 2.0, 99.0), 1e-6);
+
+        // Invalid/zero depth falls back to 2D tx
+        assertEquals(12.5, TurretTracker.computeBearingFromCameraSpace(0.0, 0.0, 12.5), 1e-6);
+
+        // Aim error applies static trim offset
+        assertEquals(10.0, TurretTracker.computeAimErrorDeg(12.0, 2.0), 1e-6);
+        assertEquals(-7.0, TurretTracker.computeAimErrorDeg(-5.0, 2.0), 1e-6);
+    }
+
+    @Test
+    public void testFieldHalfAutomaticPipelineSwitchingWithHysteresis() {
+        // On RED_SIDE, stays RED_SIDE within hysteresis band (72 +/- 3 -> up to 75)
+        assertEquals(TurretTracker.FieldHalf.RED_SIDE,
+                TurretTracker.determineFieldHalf(74.0, TurretTracker.FieldHalf.RED_SIDE, 72.0, 3.0));
+        // Crosses past 75 -> switches to BLUE_SIDE
+        assertEquals(TurretTracker.FieldHalf.BLUE_SIDE,
+                TurretTracker.determineFieldHalf(76.0, TurretTracker.FieldHalf.RED_SIDE, 72.0, 3.0));
+
+        // On BLUE_SIDE, stays BLUE_SIDE down to 69
+        assertEquals(TurretTracker.FieldHalf.BLUE_SIDE,
+                TurretTracker.determineFieldHalf(70.0, TurretTracker.FieldHalf.BLUE_SIDE, 72.0, 3.0));
+        // Crosses below 69 -> switches to RED_SIDE
+        assertEquals(TurretTracker.FieldHalf.RED_SIDE,
+                TurretTracker.determineFieldHalf(68.0, TurretTracker.FieldHalf.BLUE_SIDE, 72.0, 3.0));
+
+        // Integration check on TurretTracker instance
+        TurretTracker tracker = new TurretTracker(null, null, null);
+        tracker.setAlliance("RED");
+        tracker.setAutoFieldHalfSwitchEnabled(true);
+        assertEquals(Robot.PIPELINE_ID_RED, tracker.getPipelineIndex());
+
+        tracker.updateFieldHalfFromRobotX(90.0);
+        assertEquals(TurretTracker.FieldHalf.BLUE_SIDE, tracker.getActiveFieldHalf());
+        assertEquals(Robot.PIPELINE_ID_BLUE, tracker.getPipelineIndex());
+
+        tracker.updateFieldHalfFromRobotX(50.0);
+        assertEquals(TurretTracker.FieldHalf.RED_SIDE, tracker.getActiveFieldHalf());
+        assertEquals(Robot.PIPELINE_ID_RED, tracker.getPipelineIndex());
+    }
+
+    @Test
+    public void testReturnToZeroSafelyCancelsWithoutEncoder() {
+        TurretTracker tracker = new TurretTracker(null, null, null);
+        assertFalse(tracker.isEncoderConnected());
+        tracker.requestReturnToZero();
+        assertFalse(tracker.isReturningToZero());
+        assertTrue(tracker.getTrackingStatus().contains("NO ENCODER"));
+    }
+
+    // ═══════════════════════════════════════════════════════════════
+    //  HiveStatusChecker Tests
+    // ═══════════════════════════════════════════════════════════════
+
+    @Test
+    public void testHiveStatusCheckerDetectsHiveUp() {
+        HiveStatusChecker checker = new HiveStatusChecker(700.0, 3);
+        assertEquals(HiveStatusChecker.HiveStatus.CHECKING, checker.update(false, 50.0));
+        assertEquals(HiveStatusChecker.HiveStatus.CHECKING, checker.update(true, 100.0));
+        assertEquals(HiveStatusChecker.HiveStatus.CHECKING, checker.update(true, 150.0));
+        // 3rd valid detection immediately confirms hive is still UP
+        assertEquals(HiveStatusChecker.HiveStatus.UP, checker.update(true, 200.0));
+        assertEquals(3, checker.getDetectedFrames());
+        // Latches UP even on later frames
+        assertEquals(HiveStatusChecker.HiveStatus.UP, checker.update(false, 800.0));
+    }
+
+    @Test
+    public void testHiveStatusCheckerDetectsHiveDownOnTimeout() {
+        HiveStatusChecker checker = new HiveStatusChecker(700.0, 3);
+        // 1-2 stray detections should not trigger UP
+        assertEquals(HiveStatusChecker.HiveStatus.CHECKING, checker.update(true, 100.0));
+        assertEquals(HiveStatusChecker.HiveStatus.CHECKING, checker.update(false, 350.0));
+        assertEquals(HiveStatusChecker.HiveStatus.CHECKING, checker.update(true, 500.0));
+        // Window expires below threshold -> hive is DOWN
+        assertEquals(HiveStatusChecker.HiveStatus.DOWN, checker.update(false, 700.0));
+
+        // Reset clears counters and allows fresh check
+        checker.reset();
+        assertEquals(HiveStatusChecker.HiveStatus.CHECKING, checker.getLastStatus());
+        assertEquals(0, checker.getDetectedFrames());
+        assertEquals(0, checker.getSampleCount());
     }
 
     @Test
@@ -163,5 +250,20 @@ public class PowerAndTurretLogicTest {
         double clamped = TurretTracker.computeTurretPower(
                 60.0, 60.0, 0.5, 0.1, 0.025, 0.0, 1.0, 0.08, 0.55, 10.0, false);
         assertEquals(0.55, clamped, 1e-6);
+    }
+
+    @Test
+    public void testAllianceSwitchesPipeline() {
+        assertEquals(3, Robot.PIPELINE_ID_BLUE);
+        assertEquals(2, Robot.PIPELINE_ID_RED);
+
+        TurretTracker tracker = new TurretTracker(null, null, null);
+        tracker.setAlliance("BLUE");
+        assertEquals("BLUE", tracker.getAlliance());
+        assertEquals(3, tracker.getPipelineIndex());
+
+        tracker.setAlliance("RED");
+        assertEquals("RED", tracker.getAlliance());
+        assertEquals(2, tracker.getPipelineIndex());
     }
 }

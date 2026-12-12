@@ -1,14 +1,16 @@
 package org.firstinspires.ftc.teamcode;
 
 import com.pedropathing.follower.Follower;
+import com.pedropathing.math.Pose;
 import com.pedropathing.utils.Timer;
+import com.qualcomm.hardware.limelightvision.Limelight3A;
 import com.qualcomm.robotcore.hardware.HardwareMap;
 import org.firstinspires.ftc.robotcore.external.Telemetry;
 
 public class Robot {
 
     public static final int BLUE_TARGET_TAG_ID = 20;
-    public static final int PIPELINE_ID_BLUE = 8;
+    public static final int PIPELINE_ID_BLUE = 3;
     public static final int RED_TARGET_TAG_ID = 24;
     public static final int PIPELINE_ID_RED = 2;
 
@@ -16,18 +18,23 @@ public class Robot {
     public static final int RED_GOAL_Y = 144;
     public static final int BLUE_GOAL_X = 0;
     public static final int BLUE_GOAL_Y = 144;
+    public static final double FIELD_MIDLINE_X_IN = 72.0;
 
     public static String currentAlliance = "RED";
     public static int current_pipeline_id = PIPELINE_ID_RED;
     public static int current_tag_id = RED_TARGET_TAG_ID;
     public static int current_goal_x = RED_GOAL_X;
     public static int current_goal_y = RED_GOAL_Y;
+    public static Pose lastKnownPose = null;
+
+    public static final String LIMELIGHT_NAME = "limelight";
 
     public Intake intake;
     public Shooter shooter;
     public Turret turret;
     public VoltageCargoTracker cargoTracker;
     public Gate gate;
+    public Limelight3A limelight;
 
     public HardwareMap hardwareMap;
     public Telemetry telemetry;
@@ -44,6 +51,16 @@ public class Robot {
         this.cargoTracker = new VoltageCargoTracker(hardwareMap, this.intake);
         this.gate = new Gate(hardwareMap);
         this.shootTimer = new Timer();
+
+        if (hardwareMap != null) {
+            try {
+                this.limelight = hardwareMap.get(Limelight3A.class, LIMELIGHT_NAME);
+                this.limelight.setPollRateHz(100);
+                this.limelight.pipelineSwitch(current_pipeline_id);
+            } catch (Exception e) {
+                this.limelight = null;
+            }
+        }
 
         updateAlliance(currentAlliance);
     }
