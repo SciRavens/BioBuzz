@@ -79,6 +79,9 @@ public class BlueAuto extends OpMode {
     private static final double TURRET_MIN_POWER = 0.08;
     private static final double TURRET_MAX_POWER = 0.5;
     private static final double TURRET_TOLERANCE_DEG = 2.0;
+    // Shoot anyway if the turret hasn't settled within tolerance this long into a shot (it can stall a
+    // few degrees short at minimum power), so a stuck turret never keeps the gate closed for the whole shot
+    private static final double AIM_TIMEOUT_MS = 1500.0;
 
     // Field poses (inches, degrees)
     private final Pose start                    = PF.of(86.7518, 133.6181, 0);
@@ -415,13 +418,18 @@ public class BlueAuto extends OpMode {
 
         double dtMs = elapsedMs - lastShootElapsedMs;
         lastShootElapsedMs = elapsedMs;
+        boolean aimed = turretOnTarget || elapsedMs >= AIM_TIMEOUT_MS;
+        if (!turretOnTarget && aimed) {
+            telemetry.addData("Aim", "turret not on target (%.1f° vs %.1f°) - shooting anyway",
+                    getTurretDeg(), turretTargetDeg);
+        }
         boolean readyToFeed;
         if (requireSpeedEveryLoop) {
-            readyToFeed = robot.shooter.reachedSpeed() && turretOnTarget;
+            readyToFeed = robot.shooter.reachedSpeed() && aimed;
         } else {
             // Wait once for speed and aim, then keep feeding; re-checking every loop stutters the
             // intake because each ball dips the flywheel.
-            if (!shotReady && robot.shooter.reachedSpeed() && turretOnTarget) shotReady = true;
+            if (!shotReady && robot.shooter.reachedSpeed() && aimed) shotReady = true;
             readyToFeed = shotReady;
         }
         if (readyToFeed) {

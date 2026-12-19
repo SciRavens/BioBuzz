@@ -70,7 +70,7 @@ public class RedAuto extends OpMode {
     // 0.0 = straight ahead (the saved zero).
     private static final double PRELOAD_TURRET_DEG = 90.0;
     private static final double STACK1_TURRET_DEG = 150.0;
-    private static final double STACK2_TURRET_DEG = 170.0;
+    private static final double STACK2_TURRET_DEG = 160.0;
 
     // Same encoder setup and controller as TurretEncoderTest
     private static final String TURRET_ENCODER_NAME = "turretEncoder";
@@ -79,22 +79,25 @@ public class RedAuto extends OpMode {
     private static final double TURRET_MIN_POWER = 0.08;
     private static final double TURRET_MAX_POWER = 0.5;
     private static final double TURRET_TOLERANCE_DEG = 2.0;
+    // Shoot anyway if the turret hasn't settled within tolerance this long into a shot (it can stall a
+    // few degrees short at minimum power), so a stuck turret never keeps the gate closed for the whole shot
+    private static final double AIM_TIMEOUT_MS = 1500.0;
 
     // Field poses (inches, degrees)
     private final Pose start                    = PF.of(56, 8, 180);
-    private final Pose intakeStack1             = PF.of(7.9614, 7.9206, 180);
+    private final Pose intakeStack1             = PF.of(9.9614, 7.9206, 180);
     // Backing up from Stack 1 means +X (the robot drove in along -X)
-    private final Pose stack1BackOff            = PF.of(7.9614 + STACK1_BACK_OFF_IN, 7.9206, 180);
-    private final Pose shootStack1Start         = PF.of(7.9614, 7.9206, 180);
+    private final Pose stack1BackOff            = PF.of(9.9614 + STACK1_BACK_OFF_IN, 7.9206, 180);
+    private final Pose shootStack1Start         = PF.of(9.9614, 7.9206, 180);
     private final Pose shootStack1              = PF.of(38.0893, 118.6857, 90);
     // Wider outward arc so the robot clears the central hive metal support beams while crossing the field.
     private final Pose shootStack1Control1      = PF.of(22.0, 72.0, 0);
     private final Pose initialIntakeStack2Start = PF.of(38.0893, 118.6857, 90);
     private final Pose initialIntakeStack2      = PF.of(43.3455, 110.6423, 90);
     private final Pose intakeStack2Start        = PF.of(43.3455, 110.6423, 90);
-    private final Pose intakeStack2             = PF.of(43.1966, 122.5863, 90);
+    private final Pose intakeStack2             = PF.of(43.1966, 124.5863, 90);
     // Backing out of Stack 2 means -Y (the robot drove in along +Y)
-    private final Pose stack2BackOff            = PF.of(43.1966, 122.5863 - STACK2_BACK_OFF_IN, 90);
+    private final Pose stack2BackOff            = PF.of(43.1966, 124.5863 - STACK2_BACK_OFF_IN, 90);
     private final Pose park                     = PF.of(8.946, 110, 10.5691);
 
     private enum State {
@@ -414,13 +417,18 @@ public class RedAuto extends OpMode {
 
         double dtMs = elapsedMs - lastShootElapsedMs;
         lastShootElapsedMs = elapsedMs;
+        boolean aimed = turretOnTarget || elapsedMs >= AIM_TIMEOUT_MS;
+        if (!turretOnTarget && aimed) {
+            telemetry.addData("Aim", "turret not on target (%.1f° vs %.1f°) - shooting anyway",
+                    getTurretDeg(), turretTargetDeg);
+        }
         boolean readyToFeed;
         if (requireSpeedEveryLoop) {
-            readyToFeed = robot.shooter.reachedSpeed() && turretOnTarget;
+            readyToFeed = robot.shooter.reachedSpeed() && aimed;
         } else {
             // Wait once for speed and aim, then keep feeding; re-checking every loop stutters the
             // intake because each ball dips the flywheel.
-            if (!shotReady && robot.shooter.reachedSpeed() && turretOnTarget) shotReady = true;
+            if (!shotReady && robot.shooter.reachedSpeed() && aimed) shotReady = true;
             readyToFeed = shotReady;
         }
         if (readyToFeed) {
