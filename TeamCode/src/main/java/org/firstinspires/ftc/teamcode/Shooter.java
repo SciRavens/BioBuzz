@@ -191,7 +191,7 @@ public class Shooter {
     }
 
     public boolean reachedSpeed() {
-        return shooterMotor.getVelocity() + 60 >= currentRPM;
+        return shooterMotor.getVelocity() + 40 >= currentRPM;
     }
 
     public boolean reachMidSpeed() {
