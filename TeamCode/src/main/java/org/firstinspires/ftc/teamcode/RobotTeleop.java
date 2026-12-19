@@ -10,8 +10,11 @@ import org.firstinspires.ftc.teamcode.pedro.Constants;
 
 /**
  * Standard Robot TeleOp for FTC using Pedro Pathing 3.
- * Handles driving, zone-gated turret aim, shooter presets, intake, and pollen tracking.
- * G1 A (Cross) sets the standalone field pose. Back calibrates forward turret zero.
+ * Handles driving, alliance-aware auto-snap positioning, zone-gated turret aim, shooter presets,
+ * intake, and pollen tracking.
+ * During INIT: G1 X selects Red and G1 Y selects Blue (locked when Play is pressed).
+ * G1 A (Cross) sets the alliance-aware standalone field pose. Back calibrates forward turret zero.
+ * G1 LB / RB snap to the alliance's low-Y (y=10, 180°) / high-Y (y=134, 0°) field poses.
  * G1 D-pad Down centers the turret and D-pad Left/Right trims vision aim.
  * G2 A (Cross) toggles auto aim and D-pad Left/Right manually jogs the turret.
  */
@@ -29,8 +32,12 @@ public class RobotTeleop extends OpMode {
     private Follower follower;
     private GoBildaPinpointDriver pinpoint;
     private TurretTracker turretTracker;
+    private AutoSnapController autoSnap;
     private boolean autoAimAvailable;
     private boolean awaitingInitialPinpointPose;
+    private boolean allianceConfirmed;
+    private boolean blueAlliance;
+    private boolean standalonePoseApplied;
     private boolean autoAim = true;
     private Robot robot;
     private TeleOpPowerMonitor powerMonitor;
@@ -38,9 +45,10 @@ public class RobotTeleop extends OpMode {
     // Enable for diagnostic drives to save a CSV in FIRST/data/power-logs.
     private static final boolean ENABLE_POWER_LOGGING = false;
     private static final double DEAD_ZONE = 0.1;
+    // Slightly higher stick threshold to cancel/block auto-snap so minor stick drift won't abort a snap.
+    private static final double SNAP_CANCEL_DEAD_ZONE = 0.2;
     private static final int RPM_TRIM_STEP = 10;
     private static final double AIM_TRIM_STEP_DEG = 0.5;
-    private static final Pose STANDALONE_START_POSE = new Pose(56.0, 8.0, Math.toRadians(90.0));
     private boolean isRapidFireOn = false;
     private boolean manualFeedReady;
     private boolean oldGamepad2LeftStickButton;
@@ -52,13 +60,17 @@ public class RobotTeleop extends OpMode {
         timer = new Timer();
         rapidTimer = new Timer();
         shootIntervalTimer = new Timer();
+        autoSnap = new AutoSnapController();
 
-        readAllianceSelection();
         follower = Constants.create(hardwareMap);
         pinpoint = hardwareMap.get(GoBildaPinpointDriver.class, Constants.pinpointConfig.name.get());
         Pose autoPose = Robot.lastKnownPose;
         autoAimAvailable = PinpointHiveTracker.hasFieldPose(autoPose);
         awaitingInitialPinpointPose = autoAimAvailable;
+        allianceConfirmed = autoAimAvailable;
+        standalonePoseApplied = false;
+        blueAlliance = "BLUE".equalsIgnoreCase(Robot.currentAlliance);
+        readAllianceSelection();
         follower.setPose(autoAimAvailable ? autoPose : Pose.zero());
 
         robot = new Robot(hardwareMap, telemetry);
@@ -70,24 +82,21 @@ public class RobotTeleop extends OpMode {
             powerMonitor = new TeleOpPowerMonitor(hardwareMap, flowerArm);
         }
 
-        telemetry.addData("Alliance", Robot.currentAlliance);
+        addInitTelemetry();
         telemetry.update();
     }
 
     @Override
     public void init_loop() {
-        readAllianceSelection();
+        boolean allianceChanged = readAllianceSelection();
+        if (allianceChanged && standalonePoseApplied) {
+            applyStandalonePose();
+        }
         handleStandalonePoseButton();
         if (gamepad1.backWasPressed()) {
             turretTracker.zeroTurretEncoder();
         }
-        telemetry.addData("Alliance", Robot.currentAlliance);
-        Pose startPose = follower.pose();
-        telemetry.addData("Starting pose", "(%.1f, %.1f, %.0f°)%s", startPose.x(), startPose.y(),
-                Math.toDegrees(startPose.heading()), autoAimAvailable ? "" : " | NO FIELD START");
-        telemetry.addData("G1 A / Cross", "Set pose to (%.0f, %.0f, %.0f°)",
-                STANDALONE_START_POSE.x(), STANDALONE_START_POSE.y(),
-                Math.toDegrees(STANDALONE_START_POSE.heading()));
+        addInitTelemetry();
         if (ENABLE_FLOWER_ARM_DEBUG_TELEMETRY || ENABLE_DEBUG_TELEMETRY) {
             flowerArm.addTelemetry(telemetry);
         }
@@ -96,32 +105,72 @@ public class RobotTeleop extends OpMode {
 
     @Override
     public void start() {
-        // Arm commands start at Play. Discard any button edges recorded during INIT.
+        // Lock the alliance selected during INIT so accidental button presses cannot flip it mid-match.
+        blueAlliance = "BLUE".equalsIgnoreCase(Robot.currentAlliance);
+        // Arm and snap commands start at Play. Discard any button edges recorded during INIT.
         gamepad2.dpadUpWasPressed();
         gamepad2.dpadDownWasPressed();
+        snapLowPressed();
+        snapHighPressed();
+        autoSnap.reset();
         timer.reset();
         if (powerMonitor != null) powerMonitor.start();
     }
 
     @Override
     public void loop() {
-        readAllianceSelection();
         handleStandalonePoseButton();
 
-        // ------------------ DRIVETRAIN (PEDRO 3 MANUAL DRIVE) ------------------
+        // ------------------ DRIVETRAIN (PEDRO 3 MANUAL + AUTO-SNAP) ------------------
         double xInput = Math.abs(gamepad1.left_stick_x) > DEAD_ZONE ? -gamepad1.left_stick_x : 0;
         double yInput = Math.abs(gamepad1.left_stick_y) > DEAD_ZONE ? -gamepad1.left_stick_y : 0;
         double turnInput = Math.abs(gamepad1.right_stick_x) > DEAD_ZONE ? -gamepad1.right_stick_x : 0;
 
         double powerScale = gamepad1.right_trigger > 0.5 ? 0.25 : 1.0;
+        boolean stickOverrideActive = Math.abs(gamepad1.left_stick_x) > SNAP_CANCEL_DEAD_ZONE
+                || Math.abs(gamepad1.left_stick_y) > SNAP_CANCEL_DEAD_ZONE
+                || Math.abs(gamepad1.right_stick_x) > SNAP_CANCEL_DEAD_ZONE;
 
-        // In Pedro 3, manual drive powers are fed directly to follower.manual()
-        follower.manual(yInput * powerScale, xInput * powerScale, turnInput * powerScale);
+        boolean snapLow = snapLowPressed();
+        boolean snapHigh = snapHighPressed();
+        boolean pinpointReady = pinpoint.getDeviceStatus() == GoBildaPinpointDriver.DeviceStatus.READY;
+        long nowMs = System.currentTimeMillis();
+
+        if (stickOverrideActive) {
+            if (autoSnap.isActive()) {
+                autoSnap.cancel("CANCELED (STICK)");
+            }
+        } else if (snapLow && snapHigh) {
+            if (autoSnap.isActive()) {
+                autoSnap.cancel("CANCELED (BOTH BUTTONS)");
+            }
+        } else if (snapLow) {
+            autoSnap.trigger(follower, follower.pose(), pinpointReady, autoAimAvailable,
+                    blueAlliance, AutoSnapController.TargetSlot.LOW_FENCE, nowMs);
+        } else if (snapHigh) {
+            autoSnap.trigger(follower, follower.pose(), pinpointReady, autoAimAvailable,
+                    blueAlliance, AutoSnapController.TargetSlot.HIGH_FENCE, nowMs);
+        }
+
+        if (!autoSnap.isActive()) {
+            // In Pedro 3, manual drive powers are fed directly to follower.manual()
+            follower.manual(yInput * powerScale, xInput * powerScale, turnInput * powerScale);
+        }
         follower.update();
+
+        boolean pinpointReadyAfterUpdate =
+                pinpoint.getDeviceStatus() == GoBildaPinpointDriver.DeviceStatus.READY;
+        if (autoSnap.checkCompletionAfterUpdate(
+                follower, follower.pose(), pinpointReadyAfterUpdate, System.currentTimeMillis())) {
+            follower.manual(0, 0, 0);
+            follower.drivetrain.stop();
+        }
         updateTurret();
 
         // ------------------ POLLEN TRACKER ------------------
-        double drivetrainMagnitude = (Math.abs(xInput) + Math.abs(yInput) + Math.abs(turnInput)) * powerScale;
+        double drivetrainMagnitude = autoSnap.isActive()
+                ? 1.0
+                : (Math.abs(xInput) + Math.abs(yInput) + Math.abs(turnInput)) * powerScale;
         robot.pollenTracker.update(drivetrainMagnitude);
 
         // Alert drivers when reaching maximum capacity (4/4 pollen)
@@ -229,6 +278,7 @@ public class RobotTeleop extends OpMode {
         robot.shooter.shooterLightUpdate();
         robot.pollenTracker.addTelemetry(telemetry);
         telemetry.addData("Alliance", Robot.currentAlliance);
+        telemetry.addData("Snap", autoSnap.getStatus());
         telemetry.addData("Turret", autoAimAvailable ? turretTracker.getTrackingStatus()
                 : turretTracker.getTrackingStatus() + " | NO FIELD START");
         int shooterTarget = robot.shooter.getCurrentRPM();
@@ -257,20 +307,62 @@ public class RobotTeleop extends OpMode {
         telemetry.update();
     }
 
-    private void readAllianceSelection() {
+    // Auto-snap buttons: Gamepad 1 Left Bumper -> low-Y (y=10, 180°), Right Bumper -> high-Y (y=134, 0°).
+    private boolean snapLowPressed() {
+        return gamepad1.leftBumperWasPressed();
+    }
+
+    private boolean snapHighPressed() {
+        return gamepad1.rightBumperWasPressed();
+    }
+
+    private void addInitTelemetry() {
+        telemetry.addData("Alliance", "%s%s", Robot.currentAlliance,
+                allianceConfirmed ? " (LOCKED AT PLAY)" : " (PRESS G1 X=RED / Y=BLUE)");
+        Pose startPose = follower.pose();
+        telemetry.addData("Starting pose", "(%.1f, %.1f, %.0f°)%s", startPose.x(), startPose.y(),
+                Math.toDegrees(startPose.heading()), autoAimAvailable ? "" : " | NO FIELD START");
+        Pose standalonePose = AutoSnapController.standaloneStartPose(blueAlliance);
+        telemetry.addData("G1 A / Cross", "Set %s pose (%.1f, %.1f, %.0f°)",
+                Robot.currentAlliance, standalonePose.x(), standalonePose.y(),
+                Math.toDegrees(standalonePose.heading()));
+        telemetry.addData("Snap G1 LB", AutoSnapController.formatTarget(
+                blueAlliance, AutoSnapController.TargetSlot.LOW_FENCE));
+        telemetry.addData("Snap G1 RB", AutoSnapController.formatTarget(
+                blueAlliance, AutoSnapController.TargetSlot.HIGH_FENCE));
+    }
+
+    private boolean readAllianceSelection() {
+        boolean previousBlue = blueAlliance;
         if (gamepad1.y) {
             Robot.updateAlliance("BLUE");
+            blueAlliance = true;
+            allianceConfirmed = true;
         } else if (gamepad1.x) {
             Robot.updateAlliance("RED");
+            blueAlliance = false;
+            allianceConfirmed = true;
+        }
+        return previousBlue != blueAlliance;
+    }
+
+    private void applyStandalonePose() {
+        Pose standalonePose = AutoSnapController.standaloneStartPose(blueAlliance);
+        follower.setPose(standalonePose);
+        autoAimAvailable = true;
+        awaitingInitialPinpointPose = true;
+        standalonePoseApplied = true;
+        if (autoSnap != null && autoSnap.isActive()) {
+            autoSnap.cancel("CANCELED (POSE RESET)");
+        }
+        if (turretTracker != null) {
+            turretTracker.resetForPoseChange();
         }
     }
 
     private void handleStandalonePoseButton() {
         if (gamepad1.aWasPressed()) {
-            follower.setPose(STANDALONE_START_POSE);
-            autoAimAvailable = true;
-            awaitingInitialPinpointPose = true;
-            turretTracker.resetForPoseChange();
+            applyStandalonePose();
         }
     }
 
@@ -304,12 +396,17 @@ public class RobotTeleop extends OpMode {
         TurretTracker.AimMode mode = autoAimAvailable && autoAim
                 ? TurretTracker.AimMode.PINPOINT_AND_LIMELIGHT : TurretTracker.AimMode.OFF;
         turretTracker.update(pose, pose == null ? null : follower.velocity(),
-                new TurretTracker.Inputs("BLUE".equals(Robot.currentAlliance), mode, false, manualPower));
+                new TurretTracker.Inputs(blueAlliance, mode, false, manualPower));
     }
 
     @Override
     public void stop() {
         try {
+            if (autoSnap != null) autoSnap.reset();
+            if (follower != null) {
+                follower.stop();
+                follower.drivetrain.stop();
+            }
             if (turretTracker != null) turretTracker.stop();
             if (flowerArm != null) flowerArm.stop();
             robot.shooter.stopShoot();

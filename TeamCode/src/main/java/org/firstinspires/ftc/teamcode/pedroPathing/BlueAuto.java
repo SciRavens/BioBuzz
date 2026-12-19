@@ -43,12 +43,13 @@ public class BlueAuto extends OpMode {
     private static final String ALLIANCE = "BLUE";
 
     private static final int SHOOT_RPM = 1475;
+    private static final int FLOWER_SHOOT_RPM = 1550;       // higher RPM for shooting pollen collected from the flower
     private static final double FEED_TIME_MS = 2000.0;      // total time the intake feeds while at speed
-    private static final double SHOOT_TIMEOUT_MS = 5000.0;  // safety cap if the flywheel never reaches speed
-    private static final double FLOWER_DROP_MS = 500.0;     // let the flower arm settle before driving into Stack 2
+    private static final double SHOOT_TIMEOUT_MS = 5500.0;  // safety cap if the flywheel never reaches speed
+    private static final double FLOWER_DROP_MS = 1200.0;    // full 700 ms arm drop + 500 ms settle/intake before driving into Stack 2
     private static final double STACK1_DRIVE_TIMEOUT_MS = 3000.0; // leave Stack 1 drive after this even if path isn't done
     private static final double STACK1_INTAKE_WAIT_MS = 2000.0;
-    private static final double STACK2_INTAKE_WAIT_MS = 3000.0;
+    private static final double STACK2_INTAKE_WAIT_MS = 4000.0; // extra dwell while flower arm is down to intake all pollen balls
     private static final double PATH_TIMEOUT_MS = 6000.0;
 
     // Hard-coded turret aim: "Turret angle (deg)" from the Turret Encoder Test teleop.
@@ -71,7 +72,8 @@ public class BlueAuto extends OpMode {
     private final Pose intakeStack1             = PF.of(132.8521, 134.9032, 0);
     private final Pose shootStack1Start         = PF.of(132.8521, 134.9032, 0);
     private final Pose shootStack1              = PF.of(117.4221, 24.4405, 270);
-    private final Pose shootStack1Control1      = PF.of(114.6217, 128.6606, 0);
+    // Wider outward arc so the robot clears the central hive metal support beams while crossing the field.
+    private final Pose shootStack1Control1      = PF.of(131.0, 72.0, 0);
     private final Pose initialIntakeStack2Start = PF.of(117.4221, 24.4405, 270);
     private final Pose initialIntakeStack2      = PF.of(94.947, 24.5925, 270);
     private final Pose intakeStack2Start        = PF.of(94.947, 24.5925, 270);
@@ -202,7 +204,7 @@ public class BlueAuto extends OpMode {
         switch (state) {
             // 1. Shoot the preload
             case SHOOT_PRELOAD:
-                if (shoot(pose, elapsed)) {
+                if (shoot(pose, elapsed, SHOOT_RPM)) {
                     // 2. Start the intake and go intake Stack 1
                     robot.intake.startIntake();
                     follower.follow(intakeStack1Path());
@@ -235,7 +237,7 @@ public class BlueAuto extends OpMode {
                 break;
 
             case SHOOT_STACK1:
-                if (shoot(pose, elapsed)) {
+                if (shoot(pose, elapsed, SHOOT_RPM)) {
                     // 4. Move to the Stack 2 approach
                     follower.follow(initialIntakeStack2Path());
                     setState(State.DRIVE_TO_INITIAL_INTAKE_STACK2);
@@ -269,19 +271,19 @@ public class BlueAuto extends OpMode {
                 break;
 
             case WAIT_INTAKE_STACK2:
-                // Hold position and keep intaking for 3 s; pre-spin the flywheel and pre-aim meanwhile
+                // Hold position with flower arm down and keep intaking; pre-spin to higher flower RPM meanwhile
                 robot.intake.startIntake();
-                robot.shooter.setRPM(SHOOT_RPM);
+                robot.shooter.setRPM(FLOWER_SHOOT_RPM);
                 if (elapsed >= STACK2_INTAKE_WAIT_MS) {
                     robot.intake.stopIntake();
                     if (flowerArm != null) flowerArm.home();
-                    // 6. Shoot from this same position
+                    // 6. Shoot flower pollen from this same position at higher RPM using reachedSpeed()
                     setState(State.SHOOT_STACK2);
                 }
                 break;
 
             case SHOOT_STACK2:
-                if (shoot(pose, elapsed)) {
+                if (shoot(pose, elapsed, FLOWER_SHOOT_RPM)) {
                     // 7. Park
                     follower.follow(parkPath());
                     setState(State.PARK);
@@ -301,21 +303,23 @@ public class BlueAuto extends OpMode {
     }
 
     /**
-     * Shoots at the hard-coded turret angle. The flywheel spins the whole time, but the intake only
-     * feeds while {@link org.firstinspires.ftc.teamcode.Shooter#reachedSpeed()} is true and the
-     * turret is on its target angle, so it pauses whenever a shot drops the flywheel below speed. Returns true (with everything shut off) once
-     * the intake has fed for {@link #FEED_TIME_MS} in total, or after {@link #SHOOT_TIMEOUT_MS}.
+     * Shoots at the hard-coded turret angle using {@code targetRpm}. The flywheel spins the whole
+     * time, while the gate and intake feed only while {@link org.firstinspires.ftc.teamcode.Shooter#reachedSpeed()}
+     * is true and the turret is on its target angle, pausing whenever a shot drops the flywheel
+     * below speed. Returns true (with everything shut off) once the intake has fed for
+     * {@link #FEED_TIME_MS} in total, or after {@link #SHOOT_TIMEOUT_MS}.
      */
-    private boolean shoot(Pose pose, double elapsedMs) {
-        robot.shooter.setRPM(SHOOT_RPM);
-        robot.gate.open();
+    private boolean shoot(Pose pose, double elapsedMs, int targetRpm) {
+        robot.shooter.setRPM(targetRpm);
 
         double dtMs = elapsedMs - lastShootElapsedMs;
         lastShootElapsedMs = elapsedMs;
         if (robot.shooter.reachedSpeed() && turretOnTarget) {
+            robot.gate.open();
             robot.intake.feedBalls();
             feedMs += dtMs;
         } else {
+            robot.gate.close();
             robot.intake.stopFeeding();
         }
 
