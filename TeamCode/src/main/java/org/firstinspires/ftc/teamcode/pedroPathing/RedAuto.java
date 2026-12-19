@@ -45,16 +45,18 @@ public class RedAuto extends OpMode {
     private static final String ALLIANCE = "RED";
 
     private static final int SHOOT_RPM = 1475;
+    private static final int FLOWER_SHOOT_RPM = 1550;       // higher RPM for shooting pollen collected from the flower
     private static final double FEED_TIME_MS = 2000.0;      // total time the intake feeds while at speed
     private static final double SHOOT_TIMEOUT_MS = 5000.0;  // safety cap if the flywheel never reaches speed
+    private static final double FLOWER_SHOOT_TIMEOUT_MS = 5500.0;
     // Preload feeds 2.5x longer so every ball is out before leaving for Stack 1; the cap grows to match
     private static final double PRELOAD_FEED_TIME_MS = FEED_TIME_MS * 2.5;
     private static final double PRELOAD_SHOOT_TIMEOUT_MS = SHOOT_TIMEOUT_MS + (PRELOAD_FEED_TIME_MS - FEED_TIME_MS);
     private static final double PRE_FLOWER_DROP_MS = 2000.0; // wait at the Stack 2 approach before lowering the flower arm
-    private static final double FLOWER_DROP_MS = 1000.0;    // wait at the Stack 2 approach (flower arm settles) before driving into Stack 2
+    private static final double FLOWER_DROP_MS = 1200.0;    // wait at the Stack 2 approach (flower arm settles) before driving into Stack 2
     private static final double STACK1_DRIVE_TIMEOUT_MS = 3000.0; // leave Stack 1 drive after this even if path isn't done
     private static final double STACK1_INTAKE_WAIT_MS = 2000.0;
-    private static final double STACK2_INTAKE_WAIT_MS = 3000.0;
+    private static final double STACK2_INTAKE_WAIT_MS = 4000.0; // extra dwell while flower arm is down to intake all pollen balls
     private static final double PATH_TIMEOUT_MS = 6000.0;
     private static final double STACK1_DRIVE_SPEED_SCALE = 0.5;  // max drive motor power while driving to Stack 1
     private static final double STACK1_BACK_OFF_IN = 5.0;         // back away from Stack 1 and return once
@@ -80,7 +82,8 @@ public class RedAuto extends OpMode {
     private final Pose stack1BackOff            = PF.of(7.9614 + STACK1_BACK_OFF_IN, 7.9206, 180);
     private final Pose shootStack1Start         = PF.of(7.9614, 7.9206, 180);
     private final Pose shootStack1              = PF.of(38.0893, 118.6857, 90);
-    private final Pose shootStack1Control1      = PF.of(17.82, 0, 0);
+    // Wider outward arc so the robot clears the central hive metal support beams while crossing the field.
+    private final Pose shootStack1Control1      = PF.of(13.0, 72.0, 0);
     private final Pose initialIntakeStack2Start = PF.of(38.0893, 118.6857, 90);
     private final Pose initialIntakeStack2      = PF.of(41.3455, 110.6423, 90);
     private final Pose intakeStack2Start        = PF.of(41.3455, 110.6423, 90);
@@ -324,19 +327,19 @@ public class RedAuto extends OpMode {
                 break;
 
             case WAIT_INTAKE_STACK2:
-                // Hold position and keep intaking for 3 s; pre-spin the flywheel and pre-aim meanwhile
+                // Hold position with flower arm down and keep intaking; pre-spin to higher flower RPM meanwhile
                 robot.intake.startIntake();
-                robot.shooter.setRPM(SHOOT_RPM);
+                robot.shooter.setRPM(FLOWER_SHOOT_RPM);
                 if (elapsed >= STACK2_INTAKE_WAIT_MS) {
                     robot.intake.stopIntake();
                     if (flowerArm != null) flowerArm.home();
-                    // 6. Shoot from this same position
+                    // 6. Shoot flower pollen from this same position at higher RPM using reachedSpeed()
                     setState(State.SHOOT_STACK2);
                 }
                 break;
 
             case SHOOT_STACK2:
-                if (shoot(pose, elapsed)) {
+                if (shoot(pose, elapsed, FEED_TIME_MS, FLOWER_SHOOT_TIMEOUT_MS, FLOWER_SHOOT_RPM, true)) {
                     // 7. Park
                     follower.follow(parkPath());
                     setState(State.PARK);
@@ -362,18 +365,29 @@ public class RedAuto extends OpMode {
      * the intake has fed for {@link #FEED_TIME_MS} in total, or after {@link #SHOOT_TIMEOUT_MS}.
      */
     private boolean shoot(Pose pose, double elapsedMs) {
-        return shoot(pose, elapsedMs, FEED_TIME_MS, SHOOT_TIMEOUT_MS);
+        return shoot(pose, elapsedMs, FEED_TIME_MS, SHOOT_TIMEOUT_MS, SHOOT_RPM, false);
     }
 
     private boolean shoot(Pose pose, double elapsedMs, double feedTimeMs, double timeoutMs) {
-        robot.shooter.setRPM(SHOOT_RPM);
+        return shoot(pose, elapsedMs, feedTimeMs, timeoutMs, SHOOT_RPM, false);
+    }
+
+    private boolean shoot(Pose pose, double elapsedMs, double feedTimeMs, double timeoutMs,
+                          int targetRpm, boolean requireSpeedEveryLoop) {
+        robot.shooter.setRPM(targetRpm);
 
         double dtMs = elapsedMs - lastShootElapsedMs;
         lastShootElapsedMs = elapsedMs;
-        // Wait once for speed and aim, then keep feeding; re-checking every loop stutters the
-        // intake because each ball dips the flywheel.
-        if (!shotReady && robot.shooter.reachedSpeed() && turretOnTarget) shotReady = true;
-        if (shotReady) {
+        boolean readyToFeed;
+        if (requireSpeedEveryLoop) {
+            readyToFeed = robot.shooter.reachedSpeed() && turretOnTarget;
+        } else {
+            // Wait once for speed and aim, then keep feeding; re-checking every loop stutters the
+            // intake because each ball dips the flywheel.
+            if (!shotReady && robot.shooter.reachedSpeed() && turretOnTarget) shotReady = true;
+            readyToFeed = shotReady;
+        }
+        if (readyToFeed) {
             robot.gate.open();
             robot.intake.feedBalls();
             feedMs += dtMs;
