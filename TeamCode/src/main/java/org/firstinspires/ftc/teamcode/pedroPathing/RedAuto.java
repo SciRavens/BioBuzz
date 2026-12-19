@@ -21,7 +21,7 @@ import org.firstinspires.ftc.teamcode.pedro.ScaledDrivetrain;
 /**
  * Red Competition Autonomous:
  * <ol>
- *   <li>Shoots the preload from the start pose {@code (56, 8, 180°)}; every shot waits for flywheel speed, then feeds continuously.</li>
+ *   <li>Shoots the preload from the start pose {@code (56, 8, 180°)}; every shot feeds only while the flywheel is at speed, pausing through each ball's speed dip.</li>
  *   <li>Runs the intake, drives to Stack 1 at 50% speed, backs up 5 in and returns (still 50%), then keeps intaking
  *       there for 2 s. Full speed from then on.</li>
  *   <li>Stops the intake, curves to the Stack 1 shooting spot and shoots.</li>
@@ -50,11 +50,13 @@ public class RedAuto extends OpMode {
     private static final int STACK2_SHOOT_RPM = FLOWER_SHOOT_RPM - 50;
     private static final double STACK2_BACK_OFF_IN = 12.0;  // back out of Stack 2 (arm going up) before shooting
     private static final double FEED_TIME_MS = 2000.0;      // total time the intake feeds while at speed
-    private static final double SHOOT_TIMEOUT_MS = 3000.0;  // safety cap if the flywheel never reaches speed
+    // Safety cap on a shot. Feeding pauses whenever a ball dips the flywheel below speed, so the cap
+    // leaves room for those pauses on top of FEED_TIME_MS
+    private static final double SHOOT_TIMEOUT_MS = 4500.0;
     private static final double FLOWER_SHOOT_TIMEOUT_MS = 4500.0;
     // Preload feeds 2.5x longer so every ball is out before leaving for Stack 1; the cap grows to match
     private static final double PRELOAD_FEED_TIME_MS = FEED_TIME_MS * 2.5;
-    private static final double PRELOAD_SHOOT_TIMEOUT_MS = SHOOT_TIMEOUT_MS + (PRELOAD_FEED_TIME_MS - FEED_TIME_MS);
+    private static final double PRELOAD_SHOOT_TIMEOUT_MS = 5000.0;
     private static final double PRE_FLOWER_DROP_MS = 2000.0; // wait at the Stack 2 approach before lowering the flower arm
     private static final double FLOWER_DROP_MS = 1200.0;    // wait at the Stack 2 approach (flower arm settles) before driving into Stack 2
     private static final double STACK1_DRIVE_TIMEOUT_MS = 3000.0; // leave Stack 1 drive after this even if path isn't done
@@ -399,11 +401,11 @@ public class RedAuto extends OpMode {
      * the intake has fed for {@link #FEED_TIME_MS} in total, or after {@link #SHOOT_TIMEOUT_MS}.
      */
     private boolean shoot(Pose pose, double elapsedMs) {
-        return shoot(pose, elapsedMs, FEED_TIME_MS, SHOOT_TIMEOUT_MS, SHOOT_RPM, false);
+        return shoot(pose, elapsedMs, FEED_TIME_MS, SHOOT_TIMEOUT_MS, SHOOT_RPM, true);
     }
 
     private boolean shoot(Pose pose, double elapsedMs, double feedTimeMs, double timeoutMs) {
-        return shoot(pose, elapsedMs, feedTimeMs, timeoutMs, SHOOT_RPM, false);
+        return shoot(pose, elapsedMs, feedTimeMs, timeoutMs, SHOOT_RPM, true);
     }
 
     private boolean shoot(Pose pose, double elapsedMs, double feedTimeMs, double timeoutMs,
