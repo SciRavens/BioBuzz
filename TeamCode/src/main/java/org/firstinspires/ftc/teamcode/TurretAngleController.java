@@ -53,8 +53,11 @@ final class TurretAngleController {
 
     void update(double dt) {
         if (encoder == null) return;
-        rawVoltage = encoder.getVoltage();
-        double maxVoltage = encoder.getMaxVoltage();
+        updateSample(encoder.getVoltage(), encoder.getMaxVoltage(), dt);
+    }
+
+    void updateSample(double voltage, double maxVoltage, double dt) {
+        rawVoltage = voltage;
         if (!Double.isFinite(rawVoltage) || !Double.isFinite(maxVoltage) || maxVoltage <= 0.0) {
             angle = Double.NaN;
             velocity = 0.0;
@@ -80,13 +83,19 @@ final class TurretAngleController {
 
     boolean calibrateZero() {
         update(0.02);
+        if (!resetForwardForSession()) return false;
+        TurretZero.saveZero(rawAngle);
+        return true;
+    }
+
+    // The driver has aligned the turret with the chassis. Keep the saved INIT calibration intact.
+    boolean resetForwardForSession() {
         if (!hasAngle()) return false;
         zeroEncoderAngle = unwrappedAngle;
         angle = 0.0;
         velocity = 0.0;
         calibrated = true;
         returningToZero = false;
-        TurretZero.saveZero(rawAngle);
         return true;
     }
 

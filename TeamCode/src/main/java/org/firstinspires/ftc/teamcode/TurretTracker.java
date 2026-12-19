@@ -92,6 +92,22 @@ public final class TurretTracker {
         endZoneAim();
     }
 
+    // Called after the current loop's encoder sample, with tracking switched off.
+    String resetForwardForSession() {
+        if (!motor.hasAngle()) return "Check turret encoder";
+        if (activeMode != AimMode.OFF || motor.isReturningToZero()
+                || motor.power() != 0.0 || Math.abs(motor.velocity()) > 5.0) {
+            return "Wait for turret to stop, then retry";
+        }
+        clearTurretTarget();
+        motor.stop();
+        motor.resetForwardForSession();
+        targetTurretAngleDeg = Double.NaN;
+        aimErrorDeg = Double.NaN;
+        trackingStatus = "AUTO AIM OFF";
+        return "Forward set to 0° | G2 X resumes aim";
+    }
+
     public void requestReturnToZero() {
         if (!motor.requestReturnToZero()) {
             brakeZoneAim("NO ENCODER (CANNOT ZERO)");
