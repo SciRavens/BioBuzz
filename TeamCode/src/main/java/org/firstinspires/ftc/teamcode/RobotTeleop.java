@@ -17,7 +17,8 @@ import org.firstinspires.ftc.teamcode.pedro.ScaledDrivetrain;
  * G2 Start centers the turret. G2 B toggles the distance-based (lookup table) shooter.
  * G2 RB shoots once the flywheel is at speed; G2 LB rapid-fires with no speed check.
  * G2 X (Square) toggles turret tracking. While tracking is off, G2 D-pad Left/Right turns the
- * turret 10° per press.
+ * turret 10° per press. Once manually aligned straight forward, G2 Y recalibrates turret zero
+ * using the current Pinpoint pose as the field reference. G2 X then re-enables tracking.
  */
 @TeleOp(name = "RobotTeleop", group = "Competition")
 public class RobotTeleop extends OpMode {
@@ -46,6 +47,7 @@ public class RobotTeleop extends OpMode {
     private static final double MANUAL_TURRET_STEP_DEG = 10.0;
     private static final double MAX_DRIVE_POWER = 0.9;  // cap on every drive wheel in TeleOp
     private static final double AIM_TRIM_STEP_DEG = 0.5;
+    private static final double AIM_OFFSET_STEP_DEG = 10.0;  // G1 bumpers: temporary auto aim offset
     private static final Pose STANDALONE_START_POSE = new Pose(56.0, 8.0, Math.toRadians(90.0));
     private boolean manualFeedReady;
     private int teleopRpm = Shooter.TELEOP_RPM;  // lookup-table fallback speed (no pose yet)
@@ -109,8 +111,11 @@ public class RobotTeleop extends OpMode {
         gamepad2.dpadDownWasPressed();
         gamepad1.dpadUpWasPressed();
         gamepad1.dpadDownWasPressed();
+        gamepad1.leftBumperWasPressed();
+        gamepad1.rightBumperWasPressed();
         gamepad2.bWasPressed();
         gamepad2.xWasPressed();
+        gamepad2.yWasPressed();
         gamepad2.dpadLeftWasPressed();
         gamepad2.dpadRightWasPressed();
         timer.reset();
@@ -243,6 +248,7 @@ public class RobotTeleop extends OpMode {
         robot.pollenTracker.addTelemetry(telemetry);
         telemetry.addData("Alliance", Robot.currentAlliance);
         telemetry.addData("Tracking", turretTracker.getTrackedHiveStatus());
+        telemetry.addData("Aim Offset", "%+.0f° (G1 LB left / RB right)", turretTracker.getAimOffsetDeg());
         telemetry.addData("Turret", autoAimAvailable ? turretTracker.getTrackingStatus()
                 : turretTracker.getTrackingStatus() + " | NO FIELD START");
         int shooterTarget = robot.shooter.getCurrentRPM();
@@ -304,6 +310,9 @@ public class RobotTeleop extends OpMode {
 
         if (gamepad1.dpadLeftWasPressed()) turretTracker.adjustStaticOffsetDeg(-AIM_TRIM_STEP_DEG);
         if (gamepad1.dpadRightWasPressed()) turretTracker.adjustStaticOffsetDeg(AIM_TRIM_STEP_DEG);
+        // G1 bumpers: shift the auto aim 10° left/right per press, for this match only
+        if (gamepad1.leftBumperWasPressed()) turretTracker.adjustAimOffsetDeg(AIM_OFFSET_STEP_DEG);
+        if (gamepad1.rightBumperWasPressed()) turretTracker.adjustAimOffsetDeg(-AIM_OFFSET_STEP_DEG);
 
         // Pedro already read Pinpoint in follower.update(). Use the same pose and velocity.
         boolean poseReady = pinpoint.getDeviceStatus() == GoBildaPinpointDriver.DeviceStatus.READY;
@@ -314,12 +323,21 @@ public class RobotTeleop extends OpMode {
         }
         TurretTracker.AimMode mode = autoAimAvailable && autoAim
                 ? TurretTracker.AimMode.PINPOINT_AND_LIMELIGHT : TurretTracker.AimMode.OFF;
-        // Tracking off: G2 D-pad Left/Right turns the turret 10° per press and holds that angle
+        // Tracking off: G2 D-pad
+        // Left/Right turns the turret 10° per press and holds that angle
         boolean stepLeft = gamepad2.dpadLeftWasPressed();
         boolean stepRight = gamepad2.dpadRightWasPressed();
         if (mode == TurretTracker.AimMode.OFF) {
             if (stepLeft) turretTracker.stepTurretTargetDeg(MANUAL_TURRET_STEP_DEG);
             if (stepRight) turretTracker.stepTurretTargetDeg(-MANUAL_TURRET_STEP_DEG);
+        }
+        // Physically align the turret with the chassis first. Its robot-relative angle is then
+        // zero; the unchanged Pinpoint pose supplies the field heading when tracking resumes.
+        boolean resetTurret = gamepad2.yWasPressed();
+        if (resetTurret && !autoAim && PinpointHiveTracker.hasFieldPose(pose)) {
+            turretTracker.cancelReturnToZero();
+            turretTracker.clearTurretTarget();
+            turretTracker.zeroTurretEncoder();
         }
         turretTracker.update(pose, pose == null ? null : follower.velocity(),
                 new TurretTracker.Inputs("BLUE".equals(Robot.currentAlliance), mode, false, 0.0));

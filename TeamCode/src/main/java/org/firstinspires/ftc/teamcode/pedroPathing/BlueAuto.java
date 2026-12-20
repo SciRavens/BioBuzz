@@ -68,9 +68,9 @@ public class BlueAuto extends OpMode {
 
     // Hard-coded turret aim: "Turret angle (deg)" from the Turret Encoder Test teleop.
     // 0.0 = straight ahead (the saved zero).
-    private static final double PRELOAD_TURRET_DEG = 90.0;
-    private static final double STACK1_TURRET_DEG = 140.0;
-    private static final double STACK2_TURRET_DEG = 170.0;
+    private static final double PRELOAD_TURRET_DEG = 85.0;
+    private static final double STACK1_TURRET_DEG = 130.0;
+    private static final double STACK2_TURRET_DEG = 155.0;
 
     // Same encoder setup and controller as TurretEncoderTest
     private static final String TURRET_ENCODER_NAME = "turretEncoder";
@@ -99,7 +99,7 @@ public class BlueAuto extends OpMode {
     // Backing out of Stack 2 means +Y (the robot drove in along -Y)
     private final Pose stack2BackOff            = PF.of(97.9098, 18.7114 + STACK2_BACK_OFF_IN, 270);
     private final Pose parkStart                = PF.of(97.9098, 18.7114, 270);
-    private final Pose park                     = PF.of(132.4289, 26.8775, 270);
+    private final Pose park                     = PF.of(139.4289, 26.8775, 270);
 
     private enum State {
         SHOOT_PRELOAD,

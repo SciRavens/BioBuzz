@@ -46,6 +46,7 @@ public class RedAuto extends OpMode {
     private static final String ALLIANCE = "RED";
 
     private static final int SHOOT_RPM = 1475;
+    private static final int STACK1_SHOOT_RPM = SHOOT_RPM - 50;  // Stack 1 shot only; the preload stays at SHOOT_RPM
     private static final int FLOWER_SHOOT_RPM = 1550;       // higher RPM for shooting pollen collected from the flower
     private static final int STACK2_SHOOT_RPM = FLOWER_SHOOT_RPM - 50;
     private static final double STACK2_BACK_OFF_IN = 12.0;  // back out of Stack 2 (arm going up) before shooting
@@ -60,7 +61,7 @@ public class RedAuto extends OpMode {
     private static final double PRE_FLOWER_DROP_MS = 2000.0; // wait at the Stack 2 approach before lowering the flower arm
     private static final double FLOWER_DROP_MS = 1200.0;    // wait at the Stack 2 approach (flower arm settles) before driving into Stack 2
     private static final double STACK1_DRIVE_TIMEOUT_MS = 3000.0; // leave Stack 1 drive after this even if path isn't done
-    private static final double STACK1_INTAKE_WAIT_MS = 1000.0;
+    private static final double STACK1_INTAKE_WAIT_MS = 3000.0;
     private static final double STACK2_INTAKE_WAIT_MS = 3000.0; // extra dwell while flower arm is down to intake all pollen balls
     private static final double PATH_TIMEOUT_MS = 6000.0;
     private static final double STACK1_DRIVE_SPEED_SCALE = 0.5;  // max drive motor power while driving to Stack 1
@@ -288,7 +289,7 @@ public class RedAuto extends OpMode {
                 if (elapsed >= STACK1_INTAKE_WAIT_MS) {
                     // 3. Stop the intake and drive to the Stack 1 shooting spot
                     robot.intake.stopIntake();
-                    robot.shooter.setRPM(SHOOT_RPM);
+                    robot.shooter.setRPM(STACK1_SHOOT_RPM);
                     setTurretTarget(STACK1_TURRET_DEG);
                     follower.follow(shootStack1Path());
                     setState(State.DRIVE_TO_SHOOT_STACK1);
@@ -296,7 +297,7 @@ public class RedAuto extends OpMode {
                 break;
 
             case DRIVE_TO_SHOOT_STACK1:
-                robot.shooter.setRPM(SHOOT_RPM);
+                robot.shooter.setRPM(STACK1_SHOOT_RPM);
                 if (pathDone(elapsed)) {
                     // Stop holding the end pose so the drive doesn't fight turret/flywheel/shot nudges (shaking)
                     follower.stop();
@@ -305,7 +306,7 @@ public class RedAuto extends OpMode {
                 break;
 
             case SHOOT_STACK1:
-                if (shoot(pose, elapsed)) {
+                if (shoot(pose, elapsed, FEED_TIME_MS, SHOOT_TIMEOUT_MS, STACK1_SHOOT_RPM, true)) {
                     // 4. Move to the Stack 2 approach
                     follower.follow(initialIntakeStack2Path());
                     setState(State.DRIVE_TO_INITIAL_INTAKE_STACK2);
@@ -403,10 +404,6 @@ public class RedAuto extends OpMode {
      * feeds continuously (like TeleOp), riding through the normal per-ball flywheel dips. Returns true (with everything shut off) once
      * the intake has fed for {@link #FEED_TIME_MS} in total, or after {@link #SHOOT_TIMEOUT_MS}.
      */
-    private boolean shoot(Pose pose, double elapsedMs) {
-        return shoot(pose, elapsedMs, FEED_TIME_MS, SHOOT_TIMEOUT_MS, SHOOT_RPM, true);
-    }
-
     private boolean shoot(Pose pose, double elapsedMs, double feedTimeMs, double timeoutMs) {
         return shoot(pose, elapsedMs, feedTimeMs, timeoutMs, SHOOT_RPM, true);
     }

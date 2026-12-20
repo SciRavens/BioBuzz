@@ -54,6 +54,7 @@ public final class TurretTracker {
     private boolean stoppedPreAimDone;
     private double fineAimTarget = Double.NaN;
     private double manualTargetDeg = Double.NaN;  // held turret angle while auto aim is OFF
+    private double aimOffsetDeg;                  // driver offset on the auto aim target (+ = left); starts at 0
     private long lastZoneFrameMs;
     private long visionAlignedSinceMs;
 
@@ -78,6 +79,7 @@ public final class TurretTracker {
         motor.stop();
         endZoneAim();
         limelightVision.stop();
+        aimOffsetDeg = 0.0;
     }
 
     void resetForPoseChange() {
@@ -119,6 +121,19 @@ public final class TurretTracker {
 
     public void adjustStaticOffsetDeg(double offset) {
         limelightVision.adjustStaticOffsetDeg(offset);
+    }
+
+    /**
+     * Shifts the auto aim target (Pinpoint and Limelight) by {@code deltaDeg} (+ = counterclockwise/left).
+     * Lasts only for this OpMode run: it starts at 0 and {@link #stop()} clears it.
+     */
+    public void adjustAimOffsetDeg(double deltaDeg) {
+        aimOffsetDeg += deltaDeg;
+        resetZoneAcquisition();  // re-aim at the shifted target instead of holding the old one
+    }
+
+    public double getAimOffsetDeg() {
+        return aimOffsetDeg;
     }
 
     public void toggleInvertTurretDirection() {
@@ -188,7 +203,8 @@ public final class TurretTracker {
             endZoneAim();
             zoneHive = selectedHive;
         }
-        pinpointHiveAngleRelRobotDeg = hasPose ? PinpointHiveTracker.bearingDeg(pose, zoneHive) : Double.NaN;
+        pinpointHiveAngleRelRobotDeg = hasPose
+                ? PinpointHiveTracker.bearingDeg(pose, zoneHive) + aimOffsetDeg : Double.NaN;
         pinpointDistanceInches = hasPose ? PinpointHiveTracker.distanceInches(pose, zoneHive) : Double.NaN;
         chassisSpeed = velocity == null ? Double.NaN : velocity.linSpeed();
         chassisTurnSpeed = velocity == null ? Double.NaN : Math.abs(Math.toDegrees(velocity.omega));
@@ -309,8 +325,9 @@ public final class TurretTracker {
                 && frameMs >= Math.max(zoneStillSinceMs, turretStillSinceMs);
         // A settled raw optical sample avoids the lag of filtering errors from a rotating camera.
         // Smooth the resulting target angle, which is in the chassis frame.
+        // The aim offset moves the vision target by the same amount as the Pinpoint target.
         double opticalError = LimelightVision.computeTurretTurnAngleDeg(
-                latestVisionReading.rawBearingDeg, limelightVision.getStaticOffsetDeg());
+                latestVisionReading.rawBearingDeg, limelightVision.getStaticOffsetDeg() + aimOffsetDeg);
         if (latestVisionReading.targetVisible && settledFrame && frameMs != lastZoneFrameMs) {
             lastZoneFrameMs = frameMs;
             double measuredTarget = motor.angle() - opticalError;
